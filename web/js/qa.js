@@ -114,6 +114,15 @@
           </div>
         </header>
 
+        <section class="about-card" aria-label="关于文衡">
+          <div class="about-mark">衡</div>
+          <div class="about-body">
+            <div class="about-head"><b>关于文衡</b><span class="about-tag">面向汉语言文学专业 · 爱好者</span></div>
+            <p>文衡是一座给中文系同学和文学、语言爱好者用的「教材对照台」：把同一门课各家常用教材的目录按知识主题横向对齐，配自选 2–3 本对比、选书排行与带出处的问学，帮你在选教材、期末复习、考研备考和论文选题时，快速摸清每门课各家教材的路数。</p>
+            <p class="about-note">目前收录 7 门课程、${st.books} 种教材，内容还不算全面，正在持续更新：<b>现代汉语、比较文学概论</b>等课程，以及<b>古代汉语</b>等已有课程的更多教材版本会陆续补充；已有目录、页码与对照也会继续校订。内容仅供学习研读参考，发现错漏欢迎反馈。</p>
+          </div>
+        </section>
+
         <section class="chat-shell">
           <div class="chat-stream" id="qa-stream"></div>
           <div class="composer">
