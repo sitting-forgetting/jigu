@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生成 GitHub Pages 静态演示版到 docs/：
+  · 复制 web/ 前端（CSS/JS/书影），把 /static/ 改成相对路径并启用静态模式
+  · 预生成 api/meta.json、courses.json、textbook_<course>.json（剥离 PDF 与论文 PDF 入口）
+  · 复制 data/qa_corpus.json 供浏览器内本地检索
+运行：python3 scripts/build_pages.py
+"""
+import json
+import os
+import shutil
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(ROOT, "web")
+DATA = os.path.join(ROOT, "data")
+OUT = os.path.join(ROOT, "docs")
+sys.path.insert(0, ROOT)
+import server  # noqa: E402  复用后端的数据拼装函数
+
+
+def dump(path, obj, compact=True):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        if compact:
+            json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+        else:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+
+
+def clean_course(tb):
+    d = json.loads(json.dumps(tb, ensure_ascii=False))  # 深拷贝
+    d.pop("resources", None)  # 里面的 href 指向 /files/... PDF 或 paper:
+    main = d.get("main") or {}
+    main.pop("pdf", None)
+    for c in d.get("companions") or []:
+        c.pop("pdf", None)
+    for u in d.get("units") or []:
+        u.pop("papers", None)  # 延伸论文入口（静态版不带论文 PDF）
+    return d
+
+
+def main():
+    if os.path.isdir(OUT):
+        shutil.rmtree(OUT)
+    os.makedirs(OUT)
+
+    # 1. 前端静态文件
+    for sub in ("css", "js", "covers"):
+        src = os.path.join(WEB, sub)
+        dst = os.path.join(OUT, sub)
+        shutil.copytree(src, dst)
+    for dirpath, _, files in os.walk(os.path.join(OUT, "js")):
+        for name in files:
+            if not name.endswith(".js"):
+                continue
+            p = os.path.join(dirpath, name)
+            s = open(p, encoding="utf-8").read()
+            s = s.replace('"/static/covers/', '"./covers/')
+            open(p, "w", encoding="utf-8").write(s)
+
+    html = open(os.path.join(WEB, "index.html"), encoding="utf-8").read()
+    html = html.replace("/static/css/app.css", "./css/app.css")
+    html = html.replace("/static/js/", "./js/")
+    html = html.replace(
+        '<script src="./js/core.js"></script>',
+        '<script>window.__JIGU_STATIC__ = true;</script>\n  <script src="./js/static-api.js"></script>\n  <script src="./js/core.js"></script>',
+    )
+    old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
+    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态演示版）。教材对照与选书排行完整可用；问学由浏览器内本地检索整理，原书 PDF 与星火生成仅本地运行版提供。"
+    html = html.replace(old_copy, new_copy)
+    open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
+
+    # 2. API 静态数据
+    static_settings = {"has_spark": False, "spark_model": "", "models": []}
+    meta = server.meta_payload()
+    meta["settings"] = static_settings
+    dump(os.path.join(OUT, "api", "meta.json"), meta)
+
+    courses = server.courses_public()
+    dump(os.path.join(OUT, "api", "courses.json"), courses)
+
+    for c in courses["courses"]:
+        cid = c["id"]
+        m = server.course_meta(cid)
+        tb, _ = server.get_course(cid)
+        payload = {
+            "course": cid,
+            "meta": {k: m.get(k) for k in ("id", "name", "short", "desc", "ui", "stats")},
+            "data": clean_course(tb),
+            "notes": [],
+            "courses": courses["courses"],
+        }
+        dump(os.path.join(OUT, "api", "textbook_%s.json" % cid), payload)
+
+    shutil.copyfile(os.path.join(DATA, "qa_corpus.json"), os.path.join(OUT, "api", "qa_corpus.json"))
+
+    # 3. GitHub Pages 标记（关闭 Jekyll，避免下划线/大文件处理）
+    open(os.path.join(OUT, ".nojekyll"), "w").close()
+
+    total = 0
+    for dirpath, _, files in os.walk(OUT):
+        for n in files:
+            total += os.path.getsize(os.path.join(dirpath, n))
+    print("docs/ built: %.1f MB" % (total / 1024 / 1024))
+
+
+if __name__ == "__main__":
+    main()

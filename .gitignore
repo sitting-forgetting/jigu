@@ -1,0 +1,10 @@
+# 本地扫描件与论文 PDF（体积大、仅本机使用）
+kb/
+# 本地密钥与用户补录数据（绝不入库）
+data/settings.json
+data/notes.json
+# 工具/系统文件
+.workbuddy/
+__pycache__/
+*.pyc
+.DS_Store
