@@ -71,9 +71,11 @@ def main():
     html = html.replace("/static/js/", "./js/")
     boot = "<script>window.__JIGU_STATIC__ = true;" + (
         " window.__JIGU_WORKER_URL__ = " + json.dumps(worker_url) + ";" if worker_url else "") + "</script>"
-    html = html.replace(
-        '<script src="./js/core.js"></script>',
-        boot + '\n  <script src="./js/static-api.js"></script>\n  <script src="./js/core.js"></script>',
+    import re as _reboot
+    html = _reboot.sub(
+        r'<script src="(\./js/core\.js)(\?v=[^"]*)?"></script>',
+        lambda m: boot + '\n  <script src="./js/static-api.js"></script>\n  <script src="' + m.group(1) + (m.group(2) or "") + '"></script>',
+        html, count=1,
     )
     old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
     new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照与选书排行完整可用；问学由浏览器内本地检索 + 星火生成（Cloudflare Worker 代理），原书 PDF 翻阅仅本地运行版提供。"
