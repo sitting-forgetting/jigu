@@ -130,8 +130,10 @@
         html: `<div class="settings-status">
           <span class="status-dot"></span>
           <div>
-            <b>GitHub Pages 静态演示版</b>
-            <p>本站为纯静态部署：问答由浏览器内本地检索整理并附出处；星火大模型生成式问答、原书 PDF 翻阅仅在本机运行 <code>python3 server.py</code> 时提供，密钥不会写入前端页面。</p>
+            <b>${window.__JIGU_WORKER_URL__ ? "GitHub Pages 静态版 · 星火已启用" : "GitHub Pages 静态演示版"}</b>
+            <p>${window.__JIGU_WORKER_URL__
+              ? "问学先在浏览器内检索本地知识库，再把命中材料发给 Cloudflare Worker 调用星火生成回答；密钥保存在 Worker 环境变量中，不写入前端页面。原书 PDF 翻阅仅在本机运行 <code>python3 server.py</code> 时提供。"
+              : "本站为纯静态部署：问答由浏览器内本地检索整理并附出处；星火大模型生成式问答、原书 PDF 翻阅仅在本机运行 <code>python3 server.py</code> 时提供，密钥不会写入前端页面。"}</p>
           </div>
         </div>`,
         footer: `<button class="btn ghost" data-act="close">关闭</button>`,

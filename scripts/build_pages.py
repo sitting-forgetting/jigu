@@ -59,20 +59,30 @@ def main():
             s = s.replace('"/static/covers/', '"./covers/')
             open(p, "w", encoding="utf-8").write(s)
 
+    cfg_path = os.path.join(ROOT, "static-config.json")
+    cfg = {}
+    if os.path.isfile(cfg_path):
+        cfg = json.load(open(cfg_path, encoding="utf-8"))
+    worker_url = str(cfg.get("worker_url") or "").rstrip("/")
+    spark_model = str(cfg.get("spark_model") or "spark-x2.6")
+
     html = open(os.path.join(WEB, "index.html"), encoding="utf-8").read()
     html = html.replace("/static/css/app.css", "./css/app.css")
     html = html.replace("/static/js/", "./js/")
+    boot = "<script>window.__JIGU_STATIC__ = true;" + (
+        " window.__JIGU_WORKER_URL__ = " + json.dumps(worker_url) + ";" if worker_url else "") + "</script>"
     html = html.replace(
         '<script src="./js/core.js"></script>',
-        '<script>window.__JIGU_STATIC__ = true;</script>\n  <script src="./js/static-api.js"></script>\n  <script src="./js/core.js"></script>',
+        boot + '\n  <script src="./js/static-api.js"></script>\n  <script src="./js/core.js"></script>',
     )
     old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
-    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态演示版）。教材对照与选书排行完整可用；问学由浏览器内本地检索整理，原书 PDF 与星火生成仅本地运行版提供。"
+    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照与选书排行完整可用；问学由浏览器内本地检索 + 星火生成（Cloudflare Worker 代理），原书 PDF 翻阅仅本地运行版提供。"
     html = html.replace(old_copy, new_copy)
     open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
 
     # 2. API 静态数据
-    static_settings = {"has_spark": False, "spark_model": "", "models": []}
+    static_settings = ({"has_spark": True, "spark_model": spark_model, "models": [spark_model]}
+                       if worker_url else {"has_spark": False, "spark_model": "", "models": []})
     meta = server.meta_payload()
     meta["settings"] = static_settings
     dump(os.path.join(OUT, "api", "meta.json"), meta)

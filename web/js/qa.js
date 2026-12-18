@@ -23,7 +23,11 @@
   }
 
   function modeHint() {
-    if (window.__JIGU_STATIC__) return "静态演示版：回答由浏览器内本地检索整理并附出处；星火生成式问答仅本地运行版提供。";
+    if (window.__JIGU_STATIC__) {
+      return window.__JIGU_WORKER_URL__
+        ? "星火大模型（Cloudflare Worker 代理）已启用：先检索本地知识库，再由星火依据命中材料生成回答。"
+        : "静态演示版：回答由浏览器内本地检索整理并附出处；星火生成式问答仅本地运行版提供。";
+    }
     const s = App.state.settings || {};
     return s.has_spark
       ? `星火大模型（${s.spark_model || "已连接"}）已启用：先检索本地知识库，再由星火依据命中材料生成回答。`

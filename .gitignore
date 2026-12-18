@@ -8,3 +8,7 @@ data/notes.json
 __pycache__/
 *.pyc
 .DS_Store
+
+# wrangler 本地缓存
+worker/.wrangler/
+node_modules/

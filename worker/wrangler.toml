@@ -1,0 +1,8 @@
+name = "wenheng-spark-proxy"
+main = "spark-worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+SPARK_MODEL = "spark-x2.6"
+# ALLOWED_ORIGINS = "https://your-custom-domain.example"   # 可选：额外允许的来源，逗号分隔

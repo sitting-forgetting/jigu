@@ -172,7 +172,11 @@
     return lines.join("\n");
   }
 
-  async function answer(question) {
+  function workerUrl() {
+    return String(window.__JIGU_WORKER_URL__ || "").replace(/\/+$/, "");
+  }
+
+  async function answer(question, history) {
     const t0 = performance.now();
     const hits = await RAG.search(question, 6);
     const sources = hits.map(h => {
@@ -183,7 +187,29 @@
         snippet: snippet(h.text, question), text: String(h.text).slice(0, 1800), meta, score: h.score,
       };
     });
-    return { answer: localAnswer(question, hits), sources, mode: "local", ms: Math.round(performance.now() - t0) };
+    let text = localAnswer(question, hits);
+    let mode = "local";
+    const wu = workerUrl();
+    if (wu && hits.length) {
+      try {
+        const resp = await fetch(wu + "/qa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            question,
+            history: (history || []).slice(-6),
+            hits: hits.slice(0, 5).map(h => ({ source: h.source, title: h.title, loc: h.loc, text: String(h.text).slice(0, 900) })),
+          }),
+        });
+        const d = await resp.json().catch(() => null);
+        if (resp.ok && d && d.answer) { text = d.answer; mode = "spark"; }
+        else throw new Error((d && d.error) || ("HTTP " + resp.status));
+      } catch (e) {
+        text = text + "\n\n（星火大模型调用失败：" + e.message + "；已回退为本地检索摘要。）";
+        mode = "local-fallback";
+      }
+    }
+    return { answer: text, sources, mode, ms: Math.round(performance.now() - t0) };
   }
 
   /* ---------------- 路由 ---------------- */
@@ -196,7 +222,9 @@
       return m;
     }
     if (p === "/api/settings") {
-      return { has_spark: false, spark_model: "", models: [] };
+      return workerUrl()
+        ? { has_spark: true, spark_model: "spark-x2.6", models: ["spark-x2.6"] }
+        : { has_spark: false, spark_model: "", models: [] };
     }
     if (p === "/api/courses") return jget("courses.json");
     if (p === "/api/textbook") {
@@ -229,7 +257,7 @@
     }
     if (p === "/api/qa") {
       const q = String((o.body && o.body.question) || "").trim();
-      return answer(q);
+      return answer(q, (o.body && o.body.history) || []);
     }
     throw new Error("静态演示版不支持该操作：" + path);
   };

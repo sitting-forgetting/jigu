@@ -337,3 +337,15 @@ scripts/
   - 静态模式下 `core.js` 的「接口设置」只显示说明弹窗；`qa.js` 的 modeHint 与来源弹窗隐藏「查看论文原文 PDF」。
 - **验证**：本地 `python -m http.server` 子路径 `/jigu/` 与线上 `https://sitting-forgetting.github.io/jigu/` 均用无头 Chromium 验证通过：品牌「文衡」、10 条建议、问学本地检索 6 条出处、对照默认 3 本 / 矩阵 4 列、选书排行原书书影加载、控制台零报错（截图 `/tmp/jigu-shots/30-static-ask.png`、`31-static-compare.png`、`32-live-compare.png`）。
 - **更新线上版**：改完代码/数据后 `python3 scripts/build_pages.py && git add -A && git commit -m "..." && git push`。
+
+---
+
+## 15. 线上星火问答：Cloudflare Worker 代理（2026-12-18）
+
+- **Worker**：`worker/spark-worker.js` + `worker/wrangler.toml`，已部署到 <https://wenheng-spark-proxy.zhaoxingz886.workers.dev>（Worker 名 `wenheng-spark-proxy`）。密钥用 `wrangler secret put SPARK_API_KEY` 存在 Cloudflare 加密变量里，不入仓库。
+  - 路由：`GET /health`；`POST /qa`（或 `/api/qa`），请求体 `{question, history[], hits[]}`；Worker 组装 system+history+资料上下文，调 MaaS `spark-x2.6`（`enable_thinking:false`, `temperature:0.25`），返回 `{answer, model, ms}`。
+  - 防护：`Origin` 白名单（默认 `https://sitting-forgetting.github.io` + 本地 8898，可用 `ALLOWED_ORIGINS` 扩展）；问题 ≤500 字、最多 5 条材料；isolate 内按 IP 30 次/分钟限流；无 Origin 的 curl 请求仍会放行（Worker URL 不要公开传播）。
+- **静态前端**：`web/js/static-api.js` 在命中语料后若 `window.__JIGU_WORKER_URL__` 存在，就把前 5 条材料 POST 给 Worker，成功则 `mode:"spark"`（标签「星火生成」），失败自动回退本地摘要并注明原因（`local-fallback`）；`scripts/build_pages.py` 从根目录 `static-config.json` 读取 `worker_url`/`spark_model` 注入 `docs/index.html` 与 `docs/api/meta.json`（`has_spark:true`）。
+- **当前配置** `static-config.json`：`{"worker_url":"https://wenheng-spark-proxy.zhaoxingz886.workers.dev","spark_model":"spark-x2.6"}`。
+- **验证**：Worker `/health` OK；带生产 Origin 的 `/qa` 返回星火生成答案（约 4s）；错误 Origin 返回 403；线上 Pages 旧地址已更新，问学问答标签为「星火生成」。
+- **重部署**：`cd worker && npx wrangler@4 deploy`（改 key：`npx wrangler@4 secret put SPARK_API_KEY`）；换 Worker 地址后改 `static-config.json` 再 `python3 scripts/build_pages.py` 并推送。
