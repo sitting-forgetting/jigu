@@ -323,3 +323,17 @@ scripts/
   - 样式：`web/css/app.css` 新增 `.pick-bar/.pick-lead/.pick-chips/.pick-chip/.pick-dot/.pick-hint`、`.mcard .base-card` 去边框；移动端 chips 横滑、隐藏 hint。
 - **文案**：`data/courses.json`、`data/textbook.json`、`data/course_*.json` 及各 `scripts/course_*.py` 的「为基准，对照」改为「为主线，同时对照」；`booklist_editions` 的 `tag` 由「基准教材」改「教材」；`data/textbook.json` 的 `main.short` 补「张三夕本」。
 - **e2e**：默认卡片数改为 `min(3, 教材数)`、矩阵列数 = 所选数 + 1；`scripts/e2e.py` 在古文献学结构对照后新增自选交互断言（满 3 不可加、取消成 2 种后矩阵 3 列 / 骨架 2 列、再换回 3 种并校验 `localStorage`）。`python3 scripts/e2e.py` 全绿（`DONE: all e2e checks passed`、`ERRORS final: []`）。
+
+---
+
+## 14. 更名「文衡」与 GitHub Pages 静态部署（2026-12-18）
+
+- **更名**：站点品牌由「稽古」改为「文衡」（只换站点品牌，仓库名仍为 `jigu`）。改动处：`web/index.html`（title/meta/品牌印「衡」）、`web/js/core.js`（页签后缀）、`web/css/app.css` 注释、`server.py`（`APP_NAME`、问学 system prompt）、`README.md`、`HANDOVER.md`。
+- **GitHub**：<https://github.com/sitting-forgetting/jigu>，默认分支 `main`；Pages 源为 `main` 的 `/docs`，站点 <https://sitting-forgetting.github.io/jigu/>。仓库已 `.gitignore` 掉 `kb/`（1.2G 扫描件/PDF）、`data/settings.json`（含星火密钥）、`data/notes.json`、`.workbuddy/`。
+- **静态演示版**（`scripts/build_pages.py` → `docs/`，约 15 MB）：
+  - `web/js/static-api.js`：页面注入 `window.__JIGU_STATIC__=true` 后，`App.api` 改走静态实现——`/api/meta|courses|textbook` 读 `docs/api/*.json`；`/api/textbook/note[-/del]` 存 `localStorage["jigu.notes.<course>"]`；`/api/qa` 用浏览器内 BM25（同 `server.py` 算法）检索 `docs/api/qa_corpus.json`，`mode: "local"`，不调用星火。
+  - `docs/index.html` 由 `web/index.html` 生成：`/static/` 改相对路径 `./`，加载 `static-api.js` 并设置静态标记，侧栏文案改为静态演示说明；`textbook.js` 中 `/static/covers/` 改为 `./covers/`。
+  - `build_pages.py` 生成 `textbook_<course>.json` 时剥离 `main.pdf`、`companions[].pdf`、`units[].papers`、`resources`（静态版不含原书/论文 PDF，「翻阅原书」与延伸论文入口自动隐藏）；`meta.json` 的 settings 置为未配置星火。
+  - 静态模式下 `core.js` 的「接口设置」只显示说明弹窗；`qa.js` 的 modeHint 与来源弹窗隐藏「查看论文原文 PDF」。
+- **验证**：本地 `python -m http.server` 子路径 `/jigu/` 与线上 `https://sitting-forgetting.github.io/jigu/` 均用无头 Chromium 验证通过：品牌「文衡」、10 条建议、问学本地检索 6 条出处、对照默认 3 本 / 矩阵 4 列、选书排行原书书影加载、控制台零报错（截图 `/tmp/jigu-shots/30-static-ask.png`、`31-static-compare.png`、`32-live-compare.png`）。
+- **更新线上版**：改完代码/数据后 `python3 scripts/build_pages.py && git add -A && git commit -m "..." && git push`。
