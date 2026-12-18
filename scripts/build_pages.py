@@ -78,6 +78,15 @@ def main():
     old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
     new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照与选书排行完整可用；问学由浏览器内本地检索 + 星火生成（Cloudflare Worker 代理），原书 PDF 翻阅仅本地运行版提供。"
     html = html.replace(old_copy, new_copy)
+    # 资源加内容哈希查询串，避免浏览器/Pages 缓存旧 JS、旧 CSS
+    import hashlib
+
+    def _h(path):
+        return hashlib.md5(open(path, "rb").read()).hexdigest()[:8]
+
+    html = html.replace("./css/app.css", "./css/app.css?v=" + _h(os.path.join(OUT, "css", "app.css")))
+    for js_name in ("static-api.js", "core.js", "qa.js", "textbook.js"):
+        html = html.replace("./js/" + js_name, "./js/" + js_name + "?v=" + _h(os.path.join(OUT, "js", js_name)))
     open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
 
     # 2. API 静态数据
