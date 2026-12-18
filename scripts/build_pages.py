@@ -81,12 +81,15 @@ def main():
     # 资源加内容哈希查询串，避免浏览器/Pages 缓存旧 JS、旧 CSS
     import hashlib
 
+    import re as _re
+
     def _h(path):
         return hashlib.md5(open(path, "rb").read()).hexdigest()[:8]
 
-    html = html.replace("./css/app.css", "./css/app.css?v=" + _h(os.path.join(OUT, "css", "app.css")))
+    html = _re.sub(r'(\./css/app\.css)(\?v=[^"]*)?', lambda m: m.group(1) + "?v=" + _h(os.path.join(OUT, "css", "app.css")), html)
     for js_name in ("static-api.js", "core.js", "qa.js", "textbook.js"):
-        html = html.replace("./js/" + js_name, "./js/" + js_name + "?v=" + _h(os.path.join(OUT, "js", js_name)))
+        html = _re.sub(r'(\./js/' + _re.escape(js_name) + r')(\?v=[^"]*)?',
+                       lambda m, j=js_name: m.group(1) + "?v=" + _h(os.path.join(OUT, "js", j)), html)
     open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
 
     # 2. API 静态数据

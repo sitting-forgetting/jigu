@@ -1049,8 +1049,8 @@ mark.hl { background: linear-gradient(180deg, transparent 44%, rgba(210, 158, 58
 .bk-img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; pointer-events: none; border-radius: 3px 6px 6px 3px; }
 .bk.picked .bk-cover.bk-photo { outline: 3px solid var(--gold); outline-offset: 2px; }
 
-/* 首页项目说明 */
-.about-card {
+/* 首页项目说明（已并入页头 lede） */
+.about-card-legacy {
   display: flex; gap: 15px; align-items: flex-start;
   margin: 0 0 14px; padding: 15px 18px 14px;
   background: linear-gradient(135deg, #fbf6ee 0%, #f7efe4 100%);
@@ -1076,3 +1076,7 @@ mark.hl { background: linear-gradient(180deg, transparent 44%, rgba(210, 158, 58
   .about-mark { width: 32px; height: 32px; font-size: 18px; }
   .about-body p { font-size: 12px; line-height: 1.7; }
 }
+
+.view-head .lede b { color: var(--ink); font-weight: 600; }
+.view-head .lede-note { margin-top: 6px; font-size: 12px; line-height: 1.85; color: var(--muted); }
+@media (max-width: 600px) { .view-head .lede-note { font-size: 11.5px; } }
