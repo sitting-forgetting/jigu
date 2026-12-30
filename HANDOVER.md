@@ -389,3 +389,25 @@ scripts/
 - 本机链路：`server.py` 的 `VecBridge` 拉起常驻子进程 `scripts/vec_query_worker.py`（管道传 JSON 行，8 秒超时，故障自动重试 1 次后降级关键词检索），worker 一次矩阵点积返回 Top 200 向量候选及 BM25 前 30 块的余弦值。
 - 公网链路：`web/js/vec-browser.js` 提供 JS 版 WordPiece 分词（与 `scripts/vec_tokenizer.py` 20 组用例逐 token ID 验证一致）和 onnxruntime-web 推理，模型与矩阵仅在进入「问学」页时懒加载；本机版不触发浏览器模型下载。同一 query 两端余弦值四位小数吻合。
 - 融合公式（两端一致）：BM25 候选取 `kw >= 0.18*top_bm` 前 200，向量候选取余弦 `>=0.50` 前 200，准入需 `kw>0` 或 `sim>=0.53`；`final = 0.6*kw_norm + 0.4*vec_norm`（`kw_norm=kw/top_bm`，`vec_norm=clamp((sim-0.50)/0.30, 0, 1)`）。接口返回 `retrieval`（`hybrid`/`keyword`），来源项带 `vec_sim`（前端显示「余弦 x.xxx」徽章）。
+
+## 19. 概念搜索百科词条化（定义优先、教材对比后置）
+
+用户反馈搜「审美意识形态」等概念时，回答首段变成“基准本在哪一章、下设几节”，而非概念定义。根因与改造如下：
+
+1. **根因**
+   - `教材对照` 中 258 块是纯目录页码块（含 ≥4 个 `（p.`），400 块是主题/教材位置映射块（`theme_map`）。它们标题与概念同名、关键词密度高，BM25 和向量都把它们顶进前 6，挤掉正文。
+   - 本机语料原来没有童庆炳《文学理论教程》正文 OCR；公开库也完全没有文学理论的概念释义材料。
+   - 1,302 块 OCR 文本汉字间夹空格/换行，导致中文 bigram 分词漏词。
+2. **语料补充**
+   - 用 macOS Vision 对 `kb/textbooks/tqb.pdf`（425 页纯扫描）全书 OCR，缓存于本机 `~/.cache/jigu-rag/tqb_book_ocr.json`，由 `scripts/merge_tqb_ocr.py` 去页眉页脚/目录页、拼段并按章节状态切成 405 块「教材正文」追加进**本机私有 `data/local_corpus.json`**（`meta.subject="文学理论"`，块含 `meta.pdf_page`，前端弹窗可直接打开 `/files/textbook/tqb#page=N` 原页）。`build_kb_corpus.py` 末尾已自动挂载该合并，全量重建也不会丢。
+   - 从这 405 块教材正文提炼 72 个文学理论核心概念的精炼百科词条（`data_src/concept_entries.json`，入 git，改写性释义非原文照抄），以 `source="概念词条"` 写入公开 `qa_corpus.json`（`build_kb_corpus.py` 的 `build_concept_entries()` 已挂载）。`build_kb_corpus.py` 重建 `qa_corpus.json` 后须重跑 `scripts/build_vectors.py` 保持向量矩阵行序一致。
+3. **检索与重排（两端同构）**
+   - `server.py` 的 `clean_cjk` / `static-api.js` 与 `build_vectors.py` 对索引分词与向量编码输入统一去除「汉字+空白+汉字」中的空白（展示原文不动）。
+   - 内容角色 `content_role`（JS 为 `JiguVec.contentRole`）：`concept_entry`（概念词条）、`term_qa`（名词解释）、`book_body`（教材正文）、`lecture`（讲义/笔记/课件）、`quiz`、`rec`、`paper`、`theme_map`（真·跨教材主题对比映射：`tab="units"`、带 `unit` 且含“各家教材如何处理同一主题”的正文，共 63 块）、`toc`（其余全部目录页码块、章节小目录与全书概览导读块）。
+   - 概念型查询由 `is_concept_query` 判定（短术语、“什么是X/简述X/概念内涵”等；排除问“教材对比/第几章/页码”的查询；“比较文学变异学”不会被误判为动词比较）。
+   - `rerank_concept` / `JiguVec.rerank`：输入全量融合候选池（`JiguVec.fuse` 返回全量 `scored`），按角色权重 + 标题命中加成 + “X，是指”定义句式加成重排。**前 5 位给概念词条/教材正文/名词解释/讲义问答（同一教材小节标题的正文块最多 3 条；非同名标题的词条类降权），第 6 位放 1 条 `theme_map` 教材对比参考；`toc` 纯目录块不进概念结果**（除非用户明确问章节页码，此时目录页码块排最前）。普通非概念查询也不让 `toc` 挤占前 6。
+   - 问答统一 `topk=6`（5 条概念释义 + 1 条教材对照，卡片与星火引用 [资料1]–[资料6] 一一对应）。
+4. **生成提示词**
+   - 概念型走百科词条结构：首段独立给完整定义（不加“综合回答”等标题，不以章节目录开头）→ 2–4 个实质内涵小标题/分点 → 最后一个小节「教材对照与位置」（仅当上下文有对照参考时写，篇幅 ≤ 1/5）。上下文给星火时给每条标 `【概念词条标准释义】`/`【教材对照参考（只供最后对照小节用）】` 等标签。
+   - 本机走 `server.py` `qa_answer`；公网走 Cloudflare Worker（`worker/spark-worker.js`），前端在 `/qa` body 里传 `concept: true` 与每项 `role_label`，Worker 支持 `concept` 时取 6 条材料并用 `CONCEPT_SYSTEM_PROMPT`。Worker 已部署至 `https://wenheng-spark-proxy.zhaoxingz886.workers.dev`。
+   - 概念型回答首段带浅金底导语样式（`.answer-card.is-concept`）。

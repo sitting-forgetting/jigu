@@ -49,7 +49,7 @@
     const map = {
       "教材对照": "k-textbook", "研究论文": "k-paper", "复习问答": "k-quiz",
       "课程讲义": "k-lecture", "课堂录音": "k-recording", "教材正文": "k-book",
-      "课件要点": "k-slides", "课堂笔记": "k-note",
+      "课件要点": "k-slides", "课堂笔记": "k-note", "概念词条": "k-concept",
     };
     return map[source] || "";
   }
@@ -86,6 +86,9 @@
     const actions = [];
     if (meta.kind === "textbook") {
       actions.push(`<button class="btn primary" data-act="goto">前往教材对照 →</button>`);
+    }
+    if (!window.__JIGU_STATIC__ && meta.tqb_added) {
+      actions.push(`<a class="btn primary" href="/files/textbook/tqb#page=${meta.pdf_page || 1}" target="_blank" rel="noopener">打开童庆炳教材原页 PDF ↗</a>`);
     }
     if (meta.kind === "paper" && meta.paper_id !== undefined && !window.__JIGU_STATIC__) {
       actions.push(`<a class="btn" href="/files/paper/${meta.paper_id}" target="_blank" rel="noopener">查看论文原文 PDF ↗</a>`);
@@ -321,7 +324,7 @@
         el.innerHTML = `
           <div class="msg-avatar bot">答</div>
           <div class="msg-body">
-            <div class="answer-card">
+            <div class="answer-card${data.concept ? " is-concept" : ""}">
               <div class="answer-text">${formatAnswer(data.answer)}</div>
               <div class="answer-meta">
                 <span class="mode-tag ${modeCls}"><i></i>${modeLabel}</span>

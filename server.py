@@ -229,6 +229,164 @@ def _sentences(text):
     return out
 
 
+# ------------------------------------------------------------------ 概念释义与百科式检索
+_CJK_GAP_RE = re.compile(r"([\u4e00-\u9fff])\s+([\u4e00-\u9fff])")
+_NON_CONCEPT_RE = re.compile(
+    r"(哪些|哪几|几种|不同|各家|各本)教材|教材(对比|对照|比较|差异|异同|之间)|"
+    r"第[一二三四五六七八九十百\d]+[章节页]|在哪[一哪]?(章|节|页)|多少页|页码|"
+    r"有什么区别|异同点|区别与联系")
+_CONCEPT_CUE_RE = re.compile(
+    r"什么是|何谓|何为|的定义|的概念|的内涵|的含义|名词解释|简述|简要说明|是什么意思|核心内涵")
+
+
+def clean_cjk(text):
+    """去掉 OCR 跨行/跨栏在汉字之间留下的空格或换行，避免“审 美 意 识”切不出词组。"""
+    t = text or ""
+    prev = None
+    while prev != t:
+        prev = t
+        t = _CJK_GAP_RE.sub(r"\1\2", t)
+    return t
+
+
+def content_role(ch):
+    """语料块的内容角色：决定概念搜索时谁先谁后。"""
+    src = ch.get("source") or ""
+    t = ch.get("text") or ""
+    title = ch.get("title") or ""
+    if src == "概念词条":
+        return "concept_entry"
+    if src == "教材对照":
+        meta = ch.get("meta") or {}
+        if meta.get("tab") == "units" and meta.get("unit") and "各家教材如何处理同一主题" in t:
+            return "theme_map"    # 真正的跨教材主题对比映射块（带 unit 可精准跳转）
+        return "toc"              # 其余为目录页码、章节小目录或全书概览导读，不含概念定义
+    if src == "复习问答":
+        head = title[:60] + " " + t[:50]
+        if "名词解释" in head or "名解" in head:
+            return "term_qa"      # 名词解释标准答案
+        return "quiz"             # 简答 / 论述 / 填空等复习问答
+    if src == "教材正文":
+        return "book_body"
+    if src in ("课程讲义", "课堂笔记", "课件要点"):
+        return "lecture"
+    if src == "课堂录音":
+        return "rec"
+    if src == "研究论文":
+        return "paper"
+    return "other"
+
+
+def query_core(query):
+    """去掉“什么是/简述/的内涵”等问法虚词，提取核心概念词用于标题匹配。"""
+    s = (query or "").strip()
+    s = re.sub(r"[《》〈〉「」『』\"“”‘’'？?！!。，,、\s（）()]", "", s)
+    for w in ("名词解释", "是什么意思", "什么是", "何谓", "何为", "的内涵", "的含义", "的概念", "的定义", "简述", "简要说明", "核心内涵"):
+        s = s.replace(w, "")
+    return s
+
+
+def is_concept_query(query):
+    s = (query or "").strip()
+    if not s or _NON_CONCEPT_RE.search(s):
+        return False
+    if "目录" in s and "教材" in s:
+        return False
+    if _CONCEPT_CUE_RE.search(s):
+        return True
+    # 纯术语短语或“X的特点/内涵/功能”等主题查询（短、非原因分析句；注意“比较文学”不是动词比较）
+    if len(s) <= 22 and "？" not in s and "?" not in s and not re.match(
+            r"^(为什么|为何|怎么|怎样|如何|谈谈|结合|分析|试论|比较.{1,14}(与|和|跟|的异同|的区别))", s):
+        return True
+    return False
+
+
+def rerank_concept(query, chunks, rows, topk, filter_source=""):
+    """对融合候选做“百科词条式”分层重排：
+    - 主材料（名词解释 / 教材正文 / 讲义笔记 / 复习问答）排在前 topk-1 位；
+    - 教材对比（theme_map）最多 1 条放在最后，作为补充对照；
+    - 纯目录页码块（toc）不进主参考（仅在完全无其它材料时兜底 1 条）。
+    rows: [{"cid", "kw", "sim", "final"}, ...]（已按基础相关分排序）
+    """
+    # 用户手动指定了「资料类型 = 教材对照」时，尊重其查目录/对照本意，按原始融合相关度返回
+    if filter_source == "教材对照":
+        return sorted(rows, key=lambda x: -x.get("final", 0.0))[:topk]
+    concept_q = is_concept_query(query)
+    core = query_core(query)
+    want_toc = bool(re.search(r"第[一二三四五六七八九十百\d]+[章节]|页码|目录页|全书目录|章节目录|在哪", query or ""))
+
+    ab, c_list, toc_list = [], [], []
+    base_mul = {"concept_entry": 1.75, "term_qa": 1.5, "book_body": 1.45, "lecture": 1.2,
+                "quiz": 1.1, "rec": 1.0, "paper": 1.0, "other": 1.0}
+    for r in rows:
+        ch = chunks[r["cid"]]
+        role = content_role(ch)
+        f = r.get("final", 0.0)
+        if role == "toc":
+            toc_list.append(dict(r, adj=f))
+            continue
+        nr = dict(r)
+        if concept_q:
+            title = ch.get("title") or ""
+            txt_clean = clean_cjk(ch.get("text") or "")
+            in_title = bool(core and len(core) >= 2 and core in title)
+            occ = txt_clean.count(core) if (core and len(core) >= 2) else 0
+            mul = base_mul.get(role, 1.0)
+            if role in ("term_qa", "concept_entry") and not in_title:
+                mul = 0.8 if role == "term_qa" else 0.75  # 其它词条正文顺带提及该词，不应压过本词条
+            t_bonus = 1.25 if in_title else 1.0
+            # 含“X，是指……”明确定义句式的块优先放在最前
+            def_hit = bool(core and re.search(re.escape(core) + r"[，,]?是指", txt_clean))
+            def_bonus = 1.3 if def_hit else 1.0
+            occ_bonus = 1.1 if occ >= 2 else (0.75 if (occ <= 1 and not in_title) else 1.0)
+            nr["adj"] = f * mul * t_bonus * def_bonus * occ_bonus
+            if role == "theme_map":
+                if core and len(core) >= 2 and (core in title or core in txt_clean[:90]):
+                    nr["adj"] = nr["adj"] * 1.3
+                c_list.append(nr)
+            else:
+                ab.append(nr)
+        else:
+            nr["adj"] = f
+            ab.append(nr)
+
+    ab.sort(key=lambda x: (-x["adj"], -x["final"]))
+    c_list.sort(key=lambda x: (-x["adj"], -x["final"]))
+    toc_list.sort(key=lambda x: -x["final"])
+
+    if not concept_q:
+        if want_toc:
+            return (toc_list + ab)[:topk]
+        # 非目录意图的普通问题：前 topk 条只从有正文的块里出
+        main = ab[:topk]
+        if main:
+            return main
+        return toc_list[:topk]
+
+    main_n = max(3, topk - 1) if topk >= 4 else topk
+    # 同一教材小节的正文块最多取 3 条，给讲义、笔记与其它视角留出前排名额
+    main, title_cnt = [], {}
+    for r in ab:
+        ch = chunks[r["cid"]]
+        if content_role(ch) == "book_body":
+            tkey = ch.get("title") or ""
+            if title_cnt.get(tkey, 0) >= 3:
+                continue
+            title_cnt[tkey] = title_cnt.get(tkey, 0) + 1
+        main.append(r)
+        if len(main) >= main_n:
+            break
+    out = list(main)
+    # 末尾留 1 个位置给教材对比（主材料足够时）；主材料不足时最多补 2 条对比映射
+    if c_list and len(out) < topk:
+        out.append(c_list[0])
+    if len(out) < topk and len(c_list) > 1 and len(main) < main_n:
+        out.append(c_list[1])
+    if not out and toc_list:
+        out = toc_list[:1]
+    return out
+
+
 class RAG:
     def __init__(self):
         self.ready = False
@@ -240,7 +398,7 @@ class RAG:
 
     @staticmethod
     def tokenize(text):
-        text = (text or "").lower()
+        text = clean_cjk(text or "").lower()
         toks = []
         for seq in re.findall(r"[\u4e00-\u9fff]+|[a-z0-9]+", text):
             if re.match(r"[a-z0-9]", seq):
@@ -314,34 +472,45 @@ class RAG:
         self.last_retrieval = "hybrid" if used_vec else "keyword"
 
         if not used_vec:
-            ranked = bm25_sorted[:topk]
-            return [self._hit(cid, sc) for cid, sc in ranked]
+            top_sc = bm25_sorted[0][1] if bm25_sorted and bm25_sorted[0][1] > 0 else 1.0
+            pool = [{"cid": cid, "kw": sc, "sim": None, "final": min(1.0, sc / top_sc)}
+                    for cid, sc in bm25_sorted[:300]]
+            picked = rerank_concept(query, self.chunks, pool, topk, filter_source=source)
+        else:
+            # 分数校准加权融合：关键词主导精确词项，向量补充语义近义改写
+            top_bm = bm25_sorted[0][1] if bm25_sorted and bm25_sorted[0][1] > 0 else 1.0
+            vec_map = {int(cid): float(sim) for cid, sim in vec_list}
+            bm_cand = [cid for cid, kw in bm25_sorted[:200] if kw >= 0.18 * top_bm]
+            cand = list(dict.fromkeys(bm_cand + [cid for cid in vec_map.keys()]))
+            pool = []
+            for cid in cand:
+                kw = scores.get(cid, 0.0)
+                sim = vec_map.get(cid)
+                if sim is None:
+                    sim = float(extra_sims.get(str(cid), 0.0))
+                if kw <= 0 and sim < 0.53:
+                    continue
+                kw_norm = min(1.0, kw / top_bm) if kw > 0 else 0.0
+                vec_norm = min(1.0, max(0.0, (sim - 0.50) / 0.30)) if sim >= 0.50 else 0.0
+                final = 0.6 * kw_norm + 0.4 * vec_norm
+                pool.append({"cid": cid, "kw": kw, "sim": sim, "final": final})
+            pool.sort(key=lambda x: (-x["final"], -(x["sim"] or 0)))
+            picked = rerank_concept(query, self.chunks, pool, topk, filter_source=source)
 
-        # 分数校准加权融合：关键词主导精确词项，向量补充语义近义改写
-        top_bm = bm25_sorted[0][1] if bm25_sorted and bm25_sorted[0][1] > 0 else 1.0
-        bm_map = dict(bm25_sorted)
-        vec_map = {int(cid): float(sim) for cid, sim in vec_list}
-        bm_cand = [cid for cid, kw in bm25_sorted[:200] if kw >= 0.18 * top_bm]
-        cand = list(dict.fromkeys(bm_cand + [cid for cid in vec_map.keys()]))
-        scored = []
-        for cid in cand:
-            kw = scores.get(cid, 0.0)
-            sim = vec_map.get(cid)
-            if sim is None:
-                sim = float(extra_sims.get(str(cid), 0.0))
-            if kw <= 0 and sim < 0.53:
-                continue
-            kw_norm = min(1.0, kw / top_bm) if kw > 0 else 0.0
-            vec_norm = min(1.0, max(0.0, (sim - 0.50) / 0.30)) if sim >= 0.50 else 0.0
-            final = 0.6 * kw_norm + 0.4 * vec_norm
-            scored.append((final, kw_norm, sim, cid))
-        scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
         hits = []
-        for final, kw_norm, sim, cid in scored[:topk]:
-            h = self._hit(cid, scores.get(cid, 0.0))
-            h["vec_sim"] = round(sim, 4)
-            h["score"] = round(final * 100, 1)
+        prev_sc = None
+        for r in picked:
+            h = self._hit(r["cid"], r.get("kw", 0.0))
+            sc_show = round(min(1.0, max(0.0, r["final"])) * 100, 1)
+            if prev_sc is not None and sc_show >= prev_sc:
+                sc_show = round(prev_sc - 0.5, 1)
+            prev_sc = sc_show
+            h["score"] = sc_show
+            if r.get("sim") is not None:
+                h["vec_sim"] = round(r["sim"], 4)
+            h["role"] = content_role(self.chunks[r["cid"]])
             hits.append(h)
+        self.last_concept = is_concept_query(query) and source != "教材对照"
         return hits
 
     def _hit(self, cid, sc):
@@ -460,31 +629,70 @@ def _snippet(text, query, width=74):
     return text[:width * 2].replace("\n", " ") + ("…" if len(text) > width * 2 else "")
 
 
+def concept_system_prompt(scope_note=""):
+    return (
+        "你是「文衡·问学」的汉语言文学概念释义助手，熟悉汉语言文学专业各门课程，写作风格参考维基百科百科词条的准确、直白与条理。" + (scope_note or "") +
+        "用户正在检索一个专业概念或文学主题，请严格按以下结构与分寸回答："
+        "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给这个概念下一个完整、准确的定义，并点明其核心属性或学科定位（例如“**审美意识形态**，是指……，是……”）。第一句就直接陈述概念是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。"
+        "2. 主体部分（用 2–4 个简短小标题或分点，标题概括具体内涵要点）：依据参考资料把概念本身讲透——核心内涵的几个规定层面、基本特征、理论渊源或典型例证/代表观点。必须写出实质性的学术内容与界定原句，不要空泛复述“第几章第几节讲什么”；课堂讲义与任课教师口径与教材正文并重参考。"
+        "3. 末尾补充小节（仅当参考资料里含有标为【教材对照参考】的材料时才写，标题固定用“教材对照与位置”）：用 2–4 句话简要说明该概念在不同教材中的位置安排或界定侧重有何异同（引用对应 [资料n]）。如果资料里没有这类对照材料则直接省略本节。本节篇幅不超过全文的五分之一。"
+        "通用要求：引用处在句末标注 [资料n]；OCR 与转写偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；参考资料不足以支撑的部分明确说明，不要编造。"
+    )
+
+
+CONCEPT_SYSTEM_PROMPT_PLAIN = concept_system_prompt("")
+
+
 def local_answer(question, hits):
     if not hits:
         return ("在知识库中未检索到与问题直接相关的段落。可以换用更具体的关键词，例如“校勘四法”“辑佚的方法”“《七略》六分法”“数字文献学的研究对象”，或检查教材对照中的相关主题单元。", [])
     toks = set(RAG.tokenize(question))
+    core = query_core(question)
+    concept_q = is_concept_query(question)
     cand = []
-    for rank, h in enumerate(hits[:4]):
-        for s in _sentences(h["text"]):
+    main_hits = [h for h in hits if h.get("role") != "theme_map" and h.get("source") != "教材对照"] or hits
+    main_hits = sorted(main_hits, key=lambda h: 0 if h.get("role") == "concept_entry" else 1)
+    for rank, h in enumerate(main_hits[:5]):
+        for s in _sentences(clean_cjk(h["text"])):
+            s = s.strip()
+            if len(s) < 10:
+                continue
             ov = len(toks & set(RAG.tokenize(s)))
             if ov:
                 score = ov * 1.2 + min(len(s), 90) / 90 * 0.6 + (0.35 if rank == 0 else 0.15 if rank == 1 else 0)
-                cand.append((score, rank, s))
+                if concept_q and re.search(r"是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说", s) and len(s) <= 230:
+                    score += 3.5 + (1.2 if core and core in s else 0)
+                cand.append((score, rank, s, h))
     cand.sort(key=lambda x: -x[0])
     picked, seen = [], set()
-    for sc, rank, s in cand:
+    for sc, rank, s, h in cand:
         key = s[:18]
         if key in seen:
             continue
         seen.add(key)
-        picked.append((rank, s))
+        picked.append((h, s))
         if len(picked) >= 4:
             break
+    if concept_q:
+        lines = []
+        if picked:
+            first_s = picked[0][1].replace("\n", " ").strip()[:260]
+            fh = picked[0][0]
+            lines.append(f"{first_s}\n　　—— {fh['title']}" + (f"（{fh['loc']}）" if fh.get("loc") else ""))
+            for h, s in picked[1:]:
+                lines.append(f"· {s.replace(chr(10), ' ').strip()[:220]}\n　　—— {h['title']}")
+        else:
+            for h in main_hits[:2]:
+                lines.append(f"{h['text'].replace(chr(10), ' ')[:240]}…\n　　—— {h['title']}")
+        cmp_hits = [h for h in hits if h.get("role") == "theme_map"]
+        if cmp_hits:
+            ch = cmp_hits[0]
+            lines.append(f"教材对照（补充）：{clean_cjk(ch['text']).replace(chr(10), ' ')[:200]}…\n　　—— {ch['title']}（{ch.get('loc', '')}）")
+        lines.append("提示：当前为本地检索摘要模式。配置星火 API 后可生成按百科词条结构组织的完整释义。")
+        return "\n".join(lines), hits
     lines = [f"在本地知识库中检索到 {len(hits)} 条相关材料，摘录要点如下："]
     if picked:
-        for i, (rank, s) in enumerate(picked, 1):
-            h = hits[min(rank, len(hits) - 1)]
+        for i, (h, s) in enumerate(picked, 1):
             s = s.replace("\n", " ").strip()
             if len(s) > 240:
                 s = s[:240] + "…"
@@ -498,44 +706,62 @@ def local_answer(question, hits):
     return "\n".join(lines), hits
 
 
+_ROLE_LABEL = {
+    "concept_entry": "概念词条标准释义", "term_qa": "名词解释标准释义", "book_body": "教材正文原文", "lecture": "讲义/笔记/课件阐述",
+    "quiz": "复习问答要点", "paper": "学术论述", "rec": "课堂讲授", "theme_map": "教材对照参考（只供最后对照小节用）",
+    "toc": "目录位置参考", "other": "参考资料",
+}
+
+
 def qa_answer(question, cfg, history=None, subject="", source="", mode="hybrid"):
     t0 = time.time()
     RAG_INSTANCE.last_retrieval = "keyword"
-    hits = RAG_INSTANCE.search(question, topk=8, subject=subject, source=source, mode=mode)
+    concept_q = is_concept_query(question) and source != "教材对照"
+    search_topk = 6 if concept_q else 8
+    hits = RAG_INSTANCE.search(question, topk=search_topk, subject=subject, source=source, mode=mode)
     retrieval = getattr(RAG_INSTANCE, "last_retrieval", "keyword")
     sources = [{
         "id": h["id"], "source": h["source"], "sub": h.get("sub", ""), "title": h["title"],
         "loc": h.get("loc", ""), "snippet": _snippet(h["text"], question),
         "text": h["text"][:1800], "meta": h.get("meta") or {}, "score": h["score"],
+        "role": h.get("role") or content_role(h),
         **({"vec_sim": h["vec_sim"]} if "vec_sim" in h else {}),
     } for h in hits]
     if spark.spark_ok(cfg) and hits:
-        ctx = [f"[资料{i}] {h['source']}｜{h['sub'] or h['title']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:1100]}"
-               for i, h in enumerate(hits[:6], 1)]
+        if concept_q:
+            use_hits = hits[:6]
+            ctx = []
+            for i, h in enumerate(use_hits, 1):
+                lbl = _ROLE_LABEL.get(h.get("role") or content_role(h), "参考资料")
+                ctx.append(f"[资料{i}] 【{lbl}】{h['sub'] or h['title']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:1150]}")
+        else:
+            use_hits = [h for h in hits[:6] if (h.get("role") or content_role(h)) != "toc"][:6] or hits[:6]
+            ctx = [f"[资料{i}] {h['source']}｜{h['sub'] or h['title']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:1100]}"
+                   for i, h in enumerate(use_hits, 1)]
         scope_note = ""
         if subject or source:
             scope_note = "用户已将检索范围限定为" + (f"课程「{subject}」" if subject else "") + (f"、资料类型「{source}」" if source else "") + "。"
-        messages = [{
-            "role": "system",
-            "content": "你是「文衡·多课程教材对照与问学」的问学助手，熟悉汉语言文学专业各门课程。" + scope_note +
-                       "请仅依据给定的参考资料回答，用自然、有条理的中文给出综合回答，分点清晰、正文控制在 700 字左右（优先把核心论点与关键依据讲透，不要写成冗长论文），引用处标注 [资料n]。"
-                       "资料含教材目录、研究论文、复习问答、课程讲义、教材正文、课件要点、课堂录音纪要等：回答课程复习与考试类问题时，课堂录音和任课教师讲义体现的课堂口径优先；"
-                       "OCR 与语音转写资料偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；"
-                       "若参考资料不足以回答，请明确说明并给出可检索的关键词，不要编造。",
-        }]
+        sys_prompt = concept_system_prompt(scope_note) if concept_q else (
+            "你是「文衡·多课程教材对照与问学」的问学助手，熟悉汉语言文学专业各门课程。" + scope_note +
+            "请仅依据给定的参考资料回答，用自然、有条理的中文给出综合回答，分点清晰、正文控制在 700 字左右（优先把核心论点与关键依据讲透，不要写成冗长论文），引用处标注 [资料n]。"
+            "资料含教材目录、研究论文、复习问答、课程讲义、教材正文、课件要点、课堂录音纪要等：回答课程复习与考试类问题时，课堂录音和任课教师讲义体现的课堂口径优先；"
+            "OCR 与语音转写资料偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；"
+            "若参考资料不足以回答，请明确说明并给出可检索的关键词，不要编造。"
+        )
+        messages = [{"role": "system", "content": sys_prompt}]
         for m in (history or [])[-4:]:
             if m.get("role") in ("user", "assistant") and m.get("content"):
                 messages.append({"role": m["role"], "content": str(m["content"])[:1200]})
-        messages.append({"role": "user", "content": "参考资料：\n" + "\n\n".join(ctx)[:8000] + "\n\n问题：" + question})
+        messages.append({"role": "user", "content": "参考资料：\n" + "\n\n".join(ctx)[:8500] + "\n\n问题：" + question})
         try:
             ans = spark.spark_chat(cfg, messages)
-            return {"answer": ans, "sources": sources, "mode": "spark", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
+            return {"answer": ans, "sources": sources, "mode": "spark", "retrieval": retrieval, "concept": concept_q, "ms": int((time.time() - t0) * 1000)}
         except Exception as e:
             ans, _ = local_answer(question, hits)
             return {"answer": ans + f"\n\n（星火大模型调用失败：{e}；已回退为本地检索摘要。）",
-                    "sources": sources, "mode": "local-fallback", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
+                    "sources": sources, "mode": "local-fallback", "retrieval": retrieval, "concept": concept_q, "ms": int((time.time() - t0) * 1000)}
     ans, _ = local_answer(question, hits)
-    return {"answer": ans, "sources": sources, "mode": "local", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
+    return {"answer": ans, "sources": sources, "mode": "local", "retrieval": retrieval, "concept": concept_q, "ms": int((time.time() - t0) * 1000)}
 
 
 def meta_payload():

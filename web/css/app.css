@@ -1136,3 +1136,21 @@ body.in-quiz-route .to-top { display: none !important; }
 @media (max-width: 600px) {
   .vec-pill { margin-left: 0; }
 }
+
+/* 概念百科式词条导语：首段定义高亮，教材对照小节弱化分隔 */
+.answer-card.is-concept .answer-text > .ans-p:first-child {
+  background: linear-gradient(90deg, rgba(201, 164, 92, 0.13), rgba(201, 164, 92, 0.03));
+  border-left: 3px solid #c9a45c;
+  padding: 11px 14px;
+  border-radius: 0 8px 8px 0;
+  margin: 2px 0 14px;
+  font-size: 15px;
+  line-height: 1.78;
+}
+.answer-card.is-concept .answer-text > .ans-p:first-child strong { color: #7d5c22; }
+.answer-card.is-concept .answer-text > .ans-p.ans-cite:first-of-type { margin-top: -8px; }
+@media (max-width: 640px) {
+  .answer-card.is-concept .answer-text > .ans-p:first-child { padding: 9px 11px; font-size: 14.5px; }
+}
+
+.sc-kind.k-concept { background: #f6e8c8; color: #8a5b12; font-weight: 600; }

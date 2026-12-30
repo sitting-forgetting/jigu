@@ -23,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import zipfile
 import xml.etree.ElementTree as ET
@@ -765,6 +766,25 @@ PUBLIC_EXTRA = []
 LOCAL_EXTRA = []
 
 
+def build_concept_entries(out):
+    """合并整理好的文学理论核心概念百科词条（公开库可发布，非教材全文复制）。"""
+    src_path = os.path.join(os.path.dirname(DATA), "data_src", "concept_entries.json")
+    if not os.path.isfile(src_path):
+        return
+    entries = json.load(open(src_path, encoding="utf-8"))
+    for e in entries:
+        term = e["term"].strip()
+        body = e["text"].strip()
+        out.append({
+            "source": "概念词条",
+            "sub": "文学理论百科词条",
+            "title": term,
+            "loc": f"参童庆炳《文学理论教程》（第五版）· {e.get('ref_loc', '')}",
+            "text": f"{term}。{body}\n",
+            "meta": {"kind": "concept_entry", "subject": "文学理论", "ref_book": "童庆炳《文学理论教程》（第五版）", "tb_course": "lilun"},
+        })
+
+
 def main():
     # 基座：现有公开 qa_corpus 中只保留 textbook / paper（保证脚本幂等，不重复叠加旧生成物）
     base_corpus = json.load(open(os.path.join(DATA, "qa_corpus.json"), encoding="utf-8"))
@@ -796,6 +816,8 @@ def main():
     build_slides(LOCAL_EXTRA)
     build_notes_local(LOCAL_EXTRA)
 
+    build_concept_entries(PUBLIC_EXTRA)
+
     # 二次校验：公开文件绝不能混入 local_only
     public_all = base + [c for c in PUBLIC_EXTRA if not (c.get("meta") or {}).get("local_only")]
     for i, ch in enumerate(public_all):
@@ -810,6 +832,13 @@ def main():
 
     with open(os.path.join(DATA, "qa_corpus.json"), "w", encoding="utf-8") as f:
         json.dump(pub_doc, f, ensure_ascii=False, separators=(",", ":"))
+    # 本机私有库同步并入童庆炳教材正文 OCR（若本机有 OCR 缓存）
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from merge_tqb_ocr import merge_into_local_doc
+        merge_into_local_doc(loc_doc)
+    except Exception as e:
+        print("童庆炳正文合并跳过：", e)
     with open(os.path.join(DATA, "local_corpus.json"), "w", encoding="utf-8") as f:
         json.dump(loc_doc, f, ensure_ascii=False, separators=(",", ":"))
 

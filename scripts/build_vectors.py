@@ -1,3 +1,4 @@
+import re
 # -*- coding: utf-8 -*-
 """离线为问学语料构建 bge-small-zh 语义向量矩阵（512 维 float32，L2 归一化）。
 公开：data/qa_vec.f32（对应 qa_corpus.json 的 chunks 顺序，可入 git 与公网）
@@ -19,9 +20,17 @@ DATA = os.path.join(ROOT, "data")
 CACHE = os.path.expanduser("~/.cache/jigu-rag")
 
 
+def clean_cjk(t):
+    prev = None
+    while prev != t:
+        prev = t
+        t = re.sub(r"([\u4e00-\u9fff])\s+([\u4e00-\u9fff])", r"\1\2", t)
+    return t
+
+
 def chunk_text(ch):
-    title = (ch.get("title") or "").strip()
-    body = (ch.get("text") or "").strip()
+    title = clean_cjk((ch.get("title") or "").strip())
+    body = clean_cjk((ch.get("text") or "").strip())
     return (title + "。" + body) if title else body
 
 

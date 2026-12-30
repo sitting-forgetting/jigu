@@ -30,7 +30,7 @@
   const RAG = {
     chunks: null, inv: null, lens: null, N: 0, avg: 1, ready: null,
     tokenize(text) {
-      text = String(text || "").toLowerCase();
+      text = (window.JiguVec ? JiguVec.cleanCJK(text || "") : String(text || "").replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2")).toLowerCase();
       const toks = [];
       const re = /[\u4e00-\u9fff]+|[a-z0-9]+/g;
       let m;
@@ -92,11 +92,12 @@
       });
       return scores;
     },
-    _row(cid, sc, vecSim) {
+    _row(cid, sc, vecSim, role) {
       const ch = this.chunks[cid];
       const r = {
         id: cid, source: ch.source, sub: ch.sub || "", title: ch.title,
         loc: ch.loc || "", text: ch.text, meta: ch.meta || {}, score: Math.round(sc * 10) / 10,
+        role: role || (window.JiguVec ? JiguVec.contentRole(ch) : ""),
       };
       if (vecSim !== undefined && vecSim !== null && vecSim >= 0) r.vec_sim = Math.round(vecSim * 10000) / 10000;
       return r;
@@ -108,9 +109,28 @@
         try { sims = await JiguVec.similarity(query, subject, source, this.chunks); } catch (e) { sims = null; }
       }
       const inScope = (ch) => (!source || ch.source === source) && (!subject || ((ch.meta || {}).subject || "") === subject);
-      const fused = JiguVec.fuse(scores, sims, this.chunks, topk, inScope);
-      this.lastRetrieval = fused.usedVec ? "hybrid" : "keyword";
-      return fused.rows.map(r => this._row(r.cid, Math.round(r.final * 1000) / 10, fused.usedVec ? r.sim : undefined));
+      let pool;
+      if (sims) {
+        pool = JiguVec.fuse(scores, sims, this.chunks, topk, inScope).rows;
+        this.lastRetrieval = "hybrid";
+      } else {
+        this.lastRetrieval = "keyword";
+        const bmArr = Array.from(scores.entries()).sort((a, b) => b[1] - a[1]);
+        const topSc = bmArr.length && bmArr[0][1] > 0 ? bmArr[0][1] : 1.0;
+        pool = bmArr.slice(0, 300).map(([cid, sc]) => ({ cid, kw: sc, sim: undefined, final: Math.min(1, sc / topSc) }));
+      }
+      const picked = window.JiguVec
+        ? JiguVec.rerank(query, this.chunks, pool, topk, source)
+        : pool.slice(0, topk);
+      const out = [];
+      let prevSc = null;
+      for (const r of picked) {
+        let scShow = Math.round(Math.min(1, Math.max(0, r.final)) * 1000) / 10;
+        if (prevSc !== null && scShow >= prevSc) scShow = Math.round((prevSc - 0.5) * 10) / 10;
+        prevSc = scShow;
+        out.push(this._row(r.cid, scShow, r.sim, r.role));
+      }
+      return out;
     },
   };
 
@@ -150,16 +170,23 @@
     if (!hits.length) {
       return "在知识库中未检索到与问题直接相关的段落。可以换用更具体的关键词，例如“校勘四法”“辑佚的方法”“《七略》六分法”“数字文献学的研究对象”，或检查教材对照中的相关主题单元。";
     }
+    const conceptQ = window.JiguVec && JiguVec.isConceptQuery(question);
+    const core = window.JiguVec ? JiguVec.queryCore(question) : question;
     const toks = new Set(RAG.tokenize(question));
     const cand = [];
-    hits.slice(0, 4).forEach((h, rank) => {
+    const mainHits = hits.filter(h => h.role !== "theme_map" && h.source !== "教材对照")
+      .sort((a, b) => (a.role === "concept_entry" ? 0 : 1) - (b.role === "concept_entry" ? 0 : 1));
+    (mainHits.length ? mainHits : hits).slice(0, 5).forEach((h, rank) => {
       for (const s of sentences(h.text)) {
         const st = new Set(RAG.tokenize(s));
         let ov = 0;
         toks.forEach(t => { if (st.has(t)) ov++; });
         if (!ov) continue;
-        const score = ov * 1.2 + Math.min(s.length, 90) / 90 * 0.6 + (rank === 0 ? 0.35 : rank === 1 ? 0.15 : 0);
-        cand.push({ score, rank, s });
+        let score = ov * 1.2 + Math.min(s.length, 90) / 90 * 0.6 + (rank === 0 ? 0.35 : rank === 1 ? 0.15 : 0);
+        if (conceptQ && /是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说/.test(s) && s.length <= 230) {
+          score += 3.5 + (core && s.indexOf(core) >= 0 ? 1.2 : 0);
+        }
+        cand.push({ score, rank, s, h });
       }
     });
     cand.sort((a, b) => b.score - a.score);
@@ -171,7 +198,24 @@
       picked.push(c);
       if (picked.length >= 4) break;
     }
-    const lines = ["在本地知识库中检索到 " + hits.length + " 条相关材料，摘录要点如下："];
+    if (conceptQ) {
+      const lines = [];
+      if (picked.length) {
+        lines.push(picked[0].s.slice(0, 260) + "\n　　—— " + picked[0].h.title);
+        picked.slice(1).forEach(c => {
+          lines.push("· " + c.s.replace(/\n/g, " ").slice(0, 220) + "\n　　—— " + c.h.title);
+        });
+      } else {
+        (mainHits.length ? mainHits : hits).slice(0, 2).forEach(h => {
+          lines.push(h.text.replace(/\n/g, " ").slice(0, 240) + "…\n　　—— " + h.title);
+        });
+      }
+      const cmp = hits.find(h => h.role === "theme_map");
+      if (cmp) lines.push("教材对照（补充）：" + String(cmp.text).replace(/\s+/g, "").slice(0, 200) + "…\n　　—— " + cmp.title);
+      lines.push("提示：当前为本地检索摘要模式（星火未就绪时的兜底摘录）。");
+      return lines.join("\n");
+    }
+    const lines = ["在知识库中检索到 " + hits.length + " 条相关材料，摘录要点如下："];
     if (picked.length) {
       picked.forEach((c, i) => {
         const h = hits[Math.min(c.rank, hits.length - 1)];
@@ -193,17 +237,31 @@
     return String(window.__JIGU_WORKER_URL__ || "").replace(/\/+$/, "");
   }
 
+  const CONCEPT_SYS_PROMPT =
+    "你是「文衡·问学」的汉语言文学概念释义助手，熟悉汉语言文学专业各门课程，写作风格参考维基百科百科词条的准确、直白与条理。" +
+    "用户正在检索一个专业概念或文学主题，请严格按以下结构与分寸回答：" +
+    "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给这个概念下一个完整、准确的定义，并点明其核心属性或学科定位（例如“**审美意识形态**，是指……，是……”）。第一句就直接陈述概念是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。" +
+    "2. 主体部分（用 2–4 个简短小标题或分点，标题概括具体内涵要点）：依据参考资料把概念本身讲透——核心内涵的几个规定层面、基本特征、理论渊源或典型例证/代表观点。必须写出实质性的学术内容与界定原句，不要空泛复述“第几章第几节讲什么”；课堂讲义与任课教师口径与教材正文并重参考。" +
+    "3. 末尾补充小节（仅当参考资料里含有标为【教材对照参考】的材料时才写，标题固定用“教材对照与位置”）：用 2–4 句话简要说明该概念在不同教材中的位置安排或界定侧重有何异同（引用对应 [资料n]）。如果资料里没有这类对照材料则直接省略本节。本节篇幅不超过全文的五分之一。" +
+    "通用要求：引用处在句末标注 [资料n]；OCR 与转写偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；参考资料不足以支撑的部分明确说明，不要编造。";
+  const ROLE_LABEL = {
+    concept_entry: "概念词条标准释义", term_qa: "名词解释标准释义", book_body: "教材正文原文", lecture: "讲义/笔记/课件阐述",
+    quiz: "复习问答要点", paper: "学术论述", rec: "课堂讲授", theme_map: "教材对照参考（只供最后对照小节用）",
+    toc: "目录位置参考", other: "参考资料",
+  };
+
   async function answer(question, history, subject, source, retrievalMode) {
     const t0 = performance.now();
     RAG.lastRetrieval = "keyword";
-    const hits = await RAG.search(question, 6, subject || "", source || "", retrievalMode || "hybrid");
+    const conceptQ = (window.JiguVec ? JiguVec.isConceptQuery(question) : false) && source !== "教材对照";
+    const hits = await RAG.search(question, conceptQ ? 6 : 8, subject || "", source || "", retrievalMode || "hybrid");
     const retrieval = RAG.lastRetrieval || "keyword";
     const sources = hits.map(h => {
       const meta = Object.assign({}, h.meta || {});
       delete meta.paper_id; // 静态版不含论文 PDF
       const s = {
         id: h.id, source: h.source, sub: h.sub || "", title: h.title, loc: h.loc || "",
-        snippet: snippet(h.text, question), text: String(h.text).slice(0, 1800), meta, score: h.score,
+        snippet: snippet(h.text, question), text: String(h.text).slice(0, 1800), meta, score: h.score, role: h.role,
       };
       if (h.vec_sim !== undefined) s.vec_sim = h.vec_sim;
       return s;
@@ -211,15 +269,21 @@
     let text = localAnswer(question, hits);
     let mode = "local";
     const wu = workerUrl();
-    if (wu && hits.length) {
+    const sendHits = (conceptQ ? hits.slice(0, 6) : (hits.filter(h => h.role !== "toc").slice(0, 6).length ? hits.filter(h => h.role !== "toc").slice(0, 6) : hits.slice(0, 6)));
+    if (wu && sendHits.length) {
       try {
         const resp = await fetch(wu + "/qa", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             question,
+            concept: conceptQ,
             history: (history || []).slice(-6),
-            hits: hits.slice(0, 5).map(h => ({ source: h.source, sub: h.sub || "", title: h.title, loc: h.loc, text: String(h.text).slice(0, 1000) })),
+            hits: sendHits.map(h => ({
+              source: h.source, sub: h.sub || "", title: h.title, loc: h.loc,
+              role_label: ROLE_LABEL[h.role] || "参考资料",
+              text: String(h.text).slice(0, 1100),
+            })),
           }),
         });
         const d = await resp.json().catch(() => null);
@@ -230,7 +294,7 @@
         mode = "local-fallback";
       }
     }
-    return { answer: text, sources, mode, retrieval, ms: Math.round(performance.now() - t0) };
+    return { answer: text, sources, mode, retrieval, concept: conceptQ, ms: Math.round(performance.now() - t0) };
   }
 
   /* ---------------- 路由 ---------------- */

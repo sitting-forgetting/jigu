@@ -230,6 +230,114 @@
       scored.push({ cid, final, kwNorm, sim, kw });
     }
     scored.sort((a, b) => (b.final - a.final) || (b.kwNorm - a.kwNorm) || (b.sim - a.sim));
-    return { usedVec: !!(sims), rows: scored.slice(0, topk) };
+    return { usedVec: !!(sims), rows: scored };
+  };
+
+  /* ---------------- 概念百科式重排（与 server.py 完全同构） ---------------- */
+  V.cleanCJK = function (t) {
+    let s = t || "", prev = null;
+    while (prev !== s) { prev = s; s = s.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2"); }
+    return s;
+  };
+
+  V.contentRole = function (ch) {
+    const src = ch.source || "", t = ch.text || "", title = ch.title || "";
+    if (src === "概念词条") return "concept_entry";
+    if (src === "教材对照") {
+      const meta = ch.meta || {};
+      if (meta.tab === "units" && meta.unit && t.indexOf("各家教材如何处理同一主题") >= 0) return "theme_map";
+      return "toc";
+    }
+    if (src === "复习问答") {
+      const head = title.slice(0, 60) + " " + t.slice(0, 50);
+      if (head.indexOf("名词解释") >= 0 || head.indexOf("名解") >= 0) return "term_qa";
+      return "quiz";
+    }
+    if (src === "教材正文") return "book_body";
+    if (src === "课程讲义" || src === "课堂笔记" || src === "课件要点") return "lecture";
+    if (src === "课堂录音") return "rec";
+    if (src === "研究论文") return "paper";
+    return "other";
+  };
+
+  const NON_CONCEPT_RE = /(哪些|哪几|几种|不同|各家|各本)教材|教材(对比|对照|比较|差异|异同|之间)|第[一二三四五六七八九十百\d]+[章节页]|在哪[一哪]?(章|节|页)|多少页|页码|有什么区别|异同点|区别与联系/;
+  const CONCEPT_CUE_RE = /什么是|何谓|何为|的定义|的概念|的内涵|的含义|名词解释|简述|简要说明|是什么意思|核心内涵/;
+
+  V.queryCore = function (query) {
+    let s = (query || "").trim().replace(/[《》〈〉「」『』"“”‘’'？?！!。，,、\s（）()]/g, "");
+    for (const w of ["名词解释", "是什么意思", "什么是", "何谓", "何为", "的内涵", "的含义", "的概念", "的定义", "简述", "简要说明", "核心内涵"]) {
+      s = s.split(w).join("");
+    }
+    return s;
+  };
+
+  V.isConceptQuery = function (query) {
+    const s = (query || "").trim();
+    if (!s || NON_CONCEPT_RE.test(s)) return false;
+    if (s.indexOf("目录") >= 0 && s.indexOf("教材") >= 0) return false;
+    if (CONCEPT_CUE_RE.test(s)) return true;
+    if (s.length <= 22 && s.indexOf("？") < 0 && s.indexOf("?") < 0 && !/^(为什么|为何|怎么|怎样|如何|谈谈|结合|分析|试论|比较.{1,14}(与|和|跟|的异同|的区别))/.test(s)) return true;
+    return false;
+  };
+
+  V.rerank = function (query, chunks, rows, topk, filterSource) {
+    if (filterSource === "教材对照") return rows.slice().sort((a, b) => b.final - a.final).slice(0, topk);
+    const conceptQ = V.isConceptQuery(query);
+    const core = V.queryCore(query);
+    const wantToc = /第[一二三四五六七八九十百\d]+[章节]|页码|目录页|全书目录|章节目录|在哪/.test(query || "");
+    const baseMul = { concept_entry: 1.75, term_qa: 1.5, book_body: 1.45, lecture: 1.2, quiz: 1.1, rec: 1.0, paper: 1.0, other: 1.0 };
+    const ab = [], cList = [], tocList = [];
+    for (const r of rows) {
+      const ch = chunks[r.cid] || {};
+      const role = V.contentRole(ch);
+      const f = r.final || 0;
+      if (role === "toc") { tocList.push(Object.assign({}, r, { adj: f, role })); continue; }
+      const nr = Object.assign({}, r, { role });
+      if (conceptQ) {
+        const title = ch.title || "";
+        const txtClean = V.cleanCJK(ch.text || "");
+        const inTitle = !!(core && core.length >= 2 && title.indexOf(core) >= 0);
+        const occ = (core && core.length >= 2) ? txtClean.split(core).length - 1 : 0;
+        let mul = baseMul[role] || 1.0;
+        if ((role === "term_qa" || role === "concept_entry") && !inTitle) mul = role === "term_qa" ? 0.8 : 0.75;
+        const tBonus = inTitle ? 1.25 : 1.0;
+        const defHit = !!(core && new RegExp(core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[，,]?是指").test(txtClean));
+        const defBonus = defHit ? 1.3 : 1.0;
+        const occBonus = occ >= 2 ? 1.1 : (occ <= 1 && !inTitle ? 0.75 : 1.0);
+        nr.adj = f * mul * tBonus * defBonus * occBonus;
+        if (role === "theme_map") {
+          if (core && core.length >= 2 && (title.indexOf(core) >= 0 || txtClean.slice(0, 90).indexOf(core) >= 0)) nr.adj *= 1.3;
+          cList.push(nr);
+        } else ab.push(nr);
+      } else {
+        nr.adj = f;
+        ab.push(nr);
+      }
+    }
+    const byAdj = (a, b) => (b.adj - a.adj) || (b.final - a.final);
+    const byFinal = (a, b) => b.final - a.final;
+    ab.sort(byAdj); cList.sort(byAdj); tocList.sort(byFinal);
+    if (!conceptQ) {
+      if (wantToc) return tocList.concat(ab).slice(0, topk);
+      if (ab.length) return ab.slice(0, topk);
+      return tocList.slice(0, topk);
+    }
+    const mainN = topk >= 4 ? Math.max(3, topk - 1) : topk;
+    const main = [], titleCnt = {};
+    for (const r of ab) {
+      const ch = chunks[r.cid] || {};
+      if (V.contentRole(ch) === "book_body") {
+        const tkey = ch.title || "";
+        if ((titleCnt[tkey] || 0) >= 3) continue;
+        titleCnt[tkey] = (titleCnt[tkey] || 0) + 1;
+      }
+      main.push(r);
+      if (main.length >= mainN) break;
+    }
+    const out = main.slice();
+    if (cList.length && out.length < topk) out.push(cList[0]);
+    if (out.length < topk && cList.length > 1 && main.length < mainN) out.push(cList[1]);
+    if (!out.length && tocList.length) out.push(tocList[0]);
+    return out;
   };
 })();
