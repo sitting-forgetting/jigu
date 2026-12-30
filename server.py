@@ -333,7 +333,9 @@ def rerank_concept(query, chunks, rows, topk, filter_source=""):
             occ = txt_clean.count(core) if (core and len(core) >= 2) else 0
             mul = base_mul.get(role, 1.0)
             if role in ("term_qa", "concept_entry") and not in_title:
-                mul = 0.8 if role == "term_qa" else 0.75  # 其它词条正文顺带提及该词，不应压过本词条
+                mul = 0.8 if role == "term_qa" else 0.22  # 其它词条正文顺带提及该词，不应压过本词条
+            elif role == "concept_entry" and (ch.get("meta") or {}).get("variant") == "detail":
+                mul = 1.42  # 同概念「内涵与例证」卡：紧随标准定义词条之后，不让它抢定义位
             t_bonus = 1.25 if in_title else 1.0
             # 含“X，是指……”明确定义句式的块优先放在最前
             def_hit = bool(core and re.search(re.escape(core) + r"[，,]?是指", txt_clean))

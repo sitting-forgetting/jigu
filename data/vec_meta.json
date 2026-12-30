@@ -4,5 +4,5 @@
   "metric": "cosine",
   "pooling": "cls",
   "public_file": "qa_vec.f32",
-  "public_chunks": 2459
+  "public_chunks": 2603
 }

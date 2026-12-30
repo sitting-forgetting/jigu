@@ -781,8 +781,20 @@ def build_concept_entries(out):
             "title": term,
             "loc": f"参童庆炳《文学理论教程》（第五版）· {e.get('ref_loc', '')}",
             "text": f"{term}。{body}\n",
-            "meta": {"kind": "concept_entry", "subject": "文学理论", "ref_book": "童庆炳《文学理论教程》（第五版）", "tb_course": "lilun"},
+            "meta": {"kind": "concept_entry", "variant": "def", "subject": "文学理论", "ref_book": "童庆炳《文学理论教程》（第五版）", "tb_course": "lilun"},
         })
+    det_path = os.path.join(os.path.dirname(DATA), "data_src", "concept_details.json")
+    if os.path.isfile(det_path):
+        for e in json.load(open(det_path, encoding="utf-8")):
+            term = e["term"].strip()
+            out.append({
+                "source": "概念词条",
+                "sub": "文学理论百科词条",
+                "title": e["title"],
+                "loc": f"参童庆炳《文学理论教程》（第五版）· {e.get('ref_loc', '')}",
+                "text": f"{term}的内涵特征与例证。{e['text_body'].strip()}\n",
+                "meta": {"kind": "concept_entry", "variant": "detail", "subject": "文学理论", "ref_book": "童庆炳《文学理论教程》（第五版）", "tb_course": "lilun"},
+            })
 
 
 def main():

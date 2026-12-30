@@ -299,7 +299,8 @@
         const inTitle = !!(core && core.length >= 2 && title.indexOf(core) >= 0);
         const occ = (core && core.length >= 2) ? txtClean.split(core).length - 1 : 0;
         let mul = baseMul[role] || 1.0;
-        if ((role === "term_qa" || role === "concept_entry") && !inTitle) mul = role === "term_qa" ? 0.8 : 0.75;
+        if ((role === "term_qa" || role === "concept_entry") && !inTitle) mul = role === "term_qa" ? 0.8 : 0.22;
+        else if (role === "concept_entry" && ch.meta && ch.meta.variant === "detail") mul = 1.42;
         const tBonus = inTitle ? 1.25 : 1.0;
         const defHit = !!(core && new RegExp(core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[，,]?是指").test(txtClean));
         const defBonus = defHit ? 1.3 : 1.0;
