@@ -338,7 +338,9 @@
       if (roleR === "concept_entry" && r.tcore === core && r.variant !== "detail") ownDef.push(r);
       else if (roleR === "concept_entry" && r.tcore === core && r.variant === "detail") ownDetail.push(r);
       else if (roleR !== "concept_entry") {
-        r.adj = r.adj * ((r.tcore === core && roleR === "term_qa") ? 0.5 : 1.0);
+        const txtR = (chunks[r.cid] && chunks[r.cid].text) || "";
+        const choicePen = /【(?:单选|多选|填空|判断)/.test(txtR.slice(0, 90)) ? 0.45 : 1.0;
+        r.adj = r.adj * choicePen * ((r.tcore === core && roleR === "term_qa") ? 0.5 : 1.0);
         otherMat.push(r);
       } else nearEntry.push(r);
     }

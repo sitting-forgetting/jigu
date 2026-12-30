@@ -386,7 +386,9 @@ def rerank_concept(query, chunks, rows, topk, filter_source=""):
             own_detail.append(r)
         elif role_r != "concept_entry":
             # 与词条正文高度同源的原名解题块降后，避免卡片内容重复
-            r["adj"] = r["adj"] * (0.5 if (r.get("tcore") == core and role_r == "term_qa") else 1.0)
+            txt_r = chunks[r["cid"]].get("text") or ""
+            choice_pen = 0.45 if re.search(r"【(?:单选|多选|填空|判断)", txt_r[:90]) else 1.0
+            r["adj"] = r["adj"] * choice_pen * (0.5 if (r.get("tcore") == core and role_r == "term_qa") else 1.0)
             other_mat.append(r)
         else:
             near_entry.append(r)
