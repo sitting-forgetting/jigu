@@ -78,7 +78,7 @@ def main():
         html, count=1,
     )
     old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
-    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照与选书排行完整可用；问学由浏览器内本地检索 + 星火生成（Cloudflare Worker 代理），原书 PDF 翻阅仅本地运行版提供。"
+    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照、选书排行、专业课复习问答与《文选》精读笔记完整可用；课程讲义原文、教材全文与课堂录音纪要仅本机研习版收录。"
     html = html.replace(old_copy, new_copy)
     # 资源加内容哈希查询串，避免浏览器/Pages 缓存旧 JS、旧 CSS
     import hashlib
@@ -99,6 +99,16 @@ def main():
                        if worker_url else {"has_spark": False, "spark_model": "", "models": []})
     meta = server.meta_payload()
     meta["settings"] = static_settings
+    # 公网 meta 统计必须按公开的 qa_corpus.json 计算（不能把本机 local_corpus.json 的私有切片算进去）
+    with open(os.path.join(DATA, "qa_corpus.json"), encoding="utf-8") as _f:
+        pub_counts = (json.load(_f).get("counts") or {})
+    by_src = pub_counts.get("by_source") or {}
+    meta["stats"]["chunks"] = pub_counts.get("total", 0)
+    meta["stats"]["textbook_chunks"] = by_src.get("教材对照", pub_counts.get("textbook", 0))
+    meta["stats"]["paper_chunks"] = by_src.get("研究论文", pub_counts.get("paper", 0))
+    meta["stats"]["by_source"] = by_src
+    meta["stats"]["subjects"] = pub_counts.get("subjects") or []
+    meta["stats"]["has_local_corpus"] = False
     dump(os.path.join(OUT, "api", "meta.json"), meta)
 
     courses = server.courses_public()

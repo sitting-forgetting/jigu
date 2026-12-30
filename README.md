@@ -1,6 +1,6 @@
 # 文衡 · 多课程教材对照与问学
 
-以「教材对照 + 知识问答」为核心的本地研习平台：一边把七门汉语言文学专业课程的教材目录与主题位置横向对齐，一边基于本地知识库（教材对照知识、24 篇研究论文）做检索增强问答。
+以「教材对照 + 知识问答」为核心的本地研习平台：一边把七门汉语言文学专业课程的教材目录与主题位置横向对齐，一边基于多源知识库做检索增强问答。问学分为两层：公网静态版收录教材对照、24 篇研究论文、期末复习问答与个人文选笔记；本机研习版在此基础上合并课程讲义、教材 OCR 正文、课件要点、课堂录音纪要与含讲义出处的复习题。
 
 纯 Python 3 标准库后端 + 原生 HTML/CSS/JS 前端，无第三方依赖，数据与密钥全部保存在本机。
 
@@ -36,13 +36,16 @@ python3 server.py                 # http://127.0.0.1:8765
 - 默认首页：`http://127.0.0.1:8765/#/ask`（问学）
 - 教材对照：`http://127.0.0.1:8765/#/compare`（顶部课程条切换七门课程）
 - 重建课程数据：`python3 scripts/build_courses.py`
-- 重建问答语料：`python3 scripts/build_qa_corpus.py`
+- 重建基础问答语料（教材对照+论文）：`python3 scripts/build_qa_corpus.py`
+- 重建多源知识库（公开 `qa_corpus.json` + 本机私有 `local_corpus.json`，幂等）：`/usr/bin/python3 scripts/build_kb_corpus.py`（详见 HANDOVER.md §16；执行后再跑 `python3 scripts/build_pages.py` 刷新公网 `docs/`）
 - 运行浏览器端到端自测：`python3 scripts/e2e.py`（截图输出到 `/tmp/jigu-shots/`）
 
 ## 功能
 
 ### 问学（知识问答）
-- 本地 BM25 风格检索 1,358 条知识切片（教材对照 658 · 研究论文 700），回答附出处摘录、位置与相关度；教材出处可一键跳到对应课程对照页的主题/章节，论文出处可打开原文 PDF。
+- 公网静态版检索 2,459 条公开知识切片（教材对照 658 · 研究论文 700 · 复习问答 980 · 课堂笔记 121）；本机研习版自动合并 `data/local_corpus.json`（2,240 条私有切片），合计 4,699 条，涵盖六门期末专业课（语言学、比较文学概论、文选精读、外国文学史（二）、民间文学概论、儿童文学导论，不含习概）。
+- 问学顶部可按「课程」与「资料类型」下拉筛选；8 张推荐问题卡点击会自动带上对应课程筛选。回答附出处摘录、原书页码/讲义页码、相关度与来源类型徽章；教材对照可跳转对应课程对照页，论文可打开原文 PDF。
+- 回答支持 Markdown 粗体、分点、小标题与 `[资料n]` 引用高亮；已适配手机端（390px 视口无横向撑宽）。
 - 在「接口设置」中填入讯飞星火 API Password 后，自动切换为生成式 RAG：先检索本地材料，再由星火依据材料生成带引用的综述；调用失败时回退本地摘要。
 - 建议问题覆盖七门课程，支持清空对话、来源摘录弹窗、复制回答；支持桌面与移动端。
 
@@ -99,7 +102,8 @@ data/
   course_yuyan.json       语言学概论课程数据（10 单元 × 2 种对照教材）
   course_piping.json      中国文学批评史课程数据（18 单元 × 6 种对照教材/7 册）
   papers.json             24 篇研究论文的题录与全文
-  qa_corpus.json          由 build_qa_corpus.py 生成的问答语料
+  qa_corpus.json          公开问答语料（2,459 块，含教材对照/论文/复习问答/课堂笔记，随 git 提交）
+  local_corpus.json       本机私有问答语料（2,240 块，讲义/教材OCR/录音纪要/课件等，已 gitignore，绝不提交）
   notes.json              用户补录（运行时生成，记录带 course 字段）
   settings.json           本机密钥设置（运行时生成，不入前端）
 kb/
@@ -120,7 +124,9 @@ scripts/
   course_yuyan.py         语言学概论课程数据
   course_piping.py        中国文学批评史课程数据（+ course_piping_toc.py 七册目录）
   build_courses.py        汇总生成课程数据与 courses.json
-  build_qa_corpus.py      构建问答语料
+  build_qa_corpus.py      构建基础问答语料（教材对照+论文）
+  build_kb_corpus.py      构建多源公开/私有双层语料（幂等保留 textbook/paper 基座）
+  build_pages.py          生成公网静态版 docs/（仅含公开语料与公开统计）
   e2e.py                  无头浏览器端到端自测
 ```
 
@@ -133,7 +139,7 @@ scripts/
 | GET | `/api/courses` | 课程列表（名称、统计、文案） |
 | GET | `/api/textbook?course=<id>` | 指定课程的教材对照数据 + 该课程补录记录；缺省为 `gudwen` |
 | GET/POST | `/api/settings` | 读取公开设置 / 保存星火 Password 与模型（支持 `clear`） |
-| POST | `/api/qa` | 问答，请求 `{question, history}` |
+| POST | `/api/qa` | 问答，请求 `{question, history, subject?, source?}` |
 | POST | `/api/textbook/note` | 新增补录（请求带 `course`、`unit`、`book`、`locator`、`quote`、`note`） |
 | POST | `/api/textbook/note/del` | 删除补录（请求带 `id`、`course`） |
 | GET | `/files/textbook/{a,b,xc,guo,sun,du,zhou,tqb,makesi,weilek,yuanli,ye,dong,saussure,zsk,ws,wx,ls,lx,hl,gsy,xinbian}` | 教材 PDF / EPUB（支持 Range） |
@@ -142,5 +148,5 @@ scripts/
 ## 说明与提醒
 
 - 星火密钥只保存在本机 `data/settings.json`，也可用环境变量 `SPARK_PASSWORD` 提供；未配置时全部问答在本地完成。
-- 教材目录、主题对照与研究论文仅供本机个人研习使用；若对外部署或公开展示，请移除 `kb/` 下的整本扫描件 PDF、EPUB 与论文原文，仅保留目录对照与短引。
+- **版权双层边界**：姚建彬《比较文学概论》讲义明确要求不得分享给第三方，因此课程讲义、整本教材 OCR 正文、课堂录音纪要、课件与私有课堂速记一律只进 `data/local_corpus.json`（`.gitignore` 已排除），公网 `docs/` 与公开 `qa_corpus.json` 绝不包含。公网只放教材对照、论文、无讲义来源标记的复习问答，以及本人整理的文选笔记（古诗文属公版）。教材扫描件 PDF、EPUB 与论文原文 PDF 仍只存本机 `kb/`。
 - 古代汉语课程目前只对照郭锡良本一种；语言学概论课程三种教材（叶蜚声本、董秀芳本、索绪尔本）与中国文学批评史课程七种教材（张少康本、王运熙新编上下、罗根泽上下、黄霖马工程本、郭绍虞本）已于 2026-12-17 据本地扫描件/电子本整理建课（除郭本 EPUB 无页码外，目录与页码均为原书页码）。

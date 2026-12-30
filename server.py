@@ -256,7 +256,13 @@ class RAG:
                 return
             t0 = time.time()
             corpus = jload("qa_corpus.json")
-            self.chunks = corpus["chunks"]
+            merged = list(corpus["chunks"])
+            if os.path.isfile(os.path.join(DATA, "local_corpus.json")):
+                try:
+                    merged += list(jload("local_corpus.json").get("chunks") or [])
+                except Exception as e:
+                    sys.stderr.write(f"[rag] local_corpus.json 读取失败（已忽略）：{e}\n")
+            self.chunks = [dict(ch, id=idx) for idx, ch in enumerate(merged)]
             inv = defaultdict(list)
             lens = []
             for cid, ch in enumerate(self.chunks):
@@ -271,7 +277,7 @@ class RAG:
             self.ready = True
             sys.stderr.write(f"[rag] indexed {self.N} chunks in {time.time() - t0:.2f}s\n")
 
-    def search(self, query, topk=6):
+    def search(self, query, topk=6, subject="", source=""):
         self.ensure()
         toks = self.tokenize(query)
         if not toks:
@@ -285,6 +291,12 @@ class RAG:
                 continue
             idf = math.log(1 + self.N / (1 + len(postings)))
             for cid, tf in postings:
+                if subject or source:
+                    ch = self.chunks[cid]
+                    if source and ch.get("source") != source:
+                        continue
+                    if subject and (ch.get("meta") or {}).get("subject", "") != subject:
+                        continue
                 dl = self.lens[cid]
                 scores[cid] += w * idf * (tf * 2.2) / (tf * 1.2 + 0.25 + 0.75 * dl / avg)
         ranked = sorted(scores.items(), key=lambda x: -x[1])[:topk]
@@ -352,26 +364,32 @@ def local_answer(question, hits):
     return "\n".join(lines), hits
 
 
-def qa_answer(question, cfg, history=None):
+def qa_answer(question, cfg, history=None, subject="", source=""):
     t0 = time.time()
-    hits = RAG_INSTANCE.search(question, topk=6)
+    hits = RAG_INSTANCE.search(question, topk=8, subject=subject, source=source)
     sources = [{
         "id": h["id"], "source": h["source"], "sub": h.get("sub", ""), "title": h["title"],
         "loc": h.get("loc", ""), "snippet": _snippet(h["text"], question),
         "text": h["text"][:1800], "meta": h.get("meta") or {}, "score": h["score"],
     } for h in hits]
     if spark.spark_ok(cfg) and hits:
-        ctx = [f"[资料{i}] {h['source']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:900]}"
-               for i, h in enumerate(hits[:5], 1)]
+        ctx = [f"[资料{i}] {h['source']}｜{h['sub'] or h['title']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:1100]}"
+               for i, h in enumerate(hits[:6], 1)]
+        scope_note = ""
+        if subject or source:
+            scope_note = "用户已将检索范围限定为" + (f"课程「{subject}」" if subject else "") + (f"、资料类型「{source}」" if source else "") + "。"
         messages = [{
             "role": "system",
-            "content": "你是「文衡·多课程教材对照与问学」的问学助手，熟悉汉语言文学专业各门课程。请仅依据给定的参考资料回答，"
-                       "用简洁有条理的中文先给综合回答，引用处标注 [资料n]；若参考资料不足以回答，请明确说明并给出可检索的关键词，不要编造。",
+            "content": "你是「文衡·多课程教材对照与问学」的问学助手，熟悉汉语言文学专业各门课程。" + scope_note +
+                       "请仅依据给定的参考资料回答，用自然、有条理的中文给出综合回答，分点清晰、正文控制在 700 字左右（优先把核心论点与关键依据讲透，不要写成冗长论文），引用处标注 [资料n]。"
+                       "资料含教材目录、研究论文、复习问答、课程讲义、教材正文、课件要点、课堂录音纪要等：回答课程复习与考试类问题时，课堂录音和任课教师讲义体现的课堂口径优先；"
+                       "OCR 与语音转写资料偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；"
+                       "若参考资料不足以回答，请明确说明并给出可检索的关键词，不要编造。",
         }]
         for m in (history or [])[-4:]:
             if m.get("role") in ("user", "assistant") and m.get("content"):
                 messages.append({"role": m["role"], "content": str(m["content"])[:1200]})
-        messages.append({"role": "user", "content": "参考资料：\n" + "\n\n".join(ctx)[:6000] + "\n\n问题：" + question})
+        messages.append({"role": "user", "content": "参考资料：\n" + "\n\n".join(ctx)[:8000] + "\n\n问题：" + question})
         try:
             ans = spark.spark_chat(cfg, messages)
             return {"answer": ans, "sources": sources, "mode": "spark", "ms": int((time.time() - t0) * 1000)}
@@ -397,14 +415,31 @@ def meta_payload():
             _cache["corpus_counts"] = corpus
         except Exception:
             corpus = {"total": 0, "textbook": 0, "paper": 0, "papers": get_data("papers") and len(get_data("papers"))}
+    by_src = dict(corpus.get("by_source") or {})
+    total_chunks = corpus.get("total", 0)
+    subjects = list(corpus.get("subjects") or [])
+    if os.path.isfile(os.path.join(DATA, "local_corpus.json")):
+        try:
+            lc = jload("local_corpus.json").get("counts") or {}
+            total_chunks += lc.get("total", 0)
+            for k, v in (lc.get("by_source") or {}).items():
+                by_src[k] = by_src.get(k, 0) + v
+            for s in lc.get("subjects") or []:
+                if s not in subjects:
+                    subjects.append(s)
+        except Exception:
+            pass
     return {
         "app": {"name": APP_NAME, "subtitle": APP_SUBTITLE},
         "stats": {
             "courses": len(courses), "textbooks": total_books, "full_toc_books": total_books,
             "compared_books": total_compared, "units": total_units,
             "debates": total_debates, "papers": len(get_data("papers")),
-            "chunks": corpus.get("total", 0),
-            "textbook_chunks": corpus.get("textbook", 0), "paper_chunks": corpus.get("paper", 0),
+            "chunks": total_chunks,
+            "textbook_chunks": by_src.get("教材对照", corpus.get("textbook", 0)),
+            "paper_chunks": by_src.get("研究论文", corpus.get("paper", 0)),
+            "by_source": by_src, "subjects": subjects,
+            "has_local_corpus": os.path.isfile(os.path.join(DATA, "local_corpus.json")),
         },
         "courses": [{
             "id": c["id"], "name": c["name"], "short": c["short"], "desc": c.get("desc", ""),
@@ -582,7 +617,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(q) > 500:
                 return self._send(400, {"error": "问题过长，请控制在 500 字以内"})
             hist = body.get("history") if isinstance(body.get("history"), list) else []
-            return self._send(200, qa_answer(q, load_settings(), hist))
+            subj = str(body.get("subject") or "").strip()[:40]
+            src = str(body.get("source") or "").strip()[:20]
+            return self._send(200, qa_answer(q, load_settings(), hist, subject=subj, source=src))
 
         if path == "/api/settings":
             body = self._json_body()

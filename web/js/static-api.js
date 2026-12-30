@@ -69,7 +69,7 @@
       })();
       return this.ready;
     },
-    async search(query, topk = 6) {
+    async search(query, topk = 6, subject = "", source = "") {
       await this.ensure();
       const toks = this.tokenize(query);
       if (!toks.length) return [];
@@ -81,6 +81,11 @@
         if (!postings) return;
         const idf = Math.log(1 + this.N / (1 + postings.length));
         for (const [cid, tf] of postings) {
+          if (subject || source) {
+            const ch = this.chunks[cid];
+            if (source && ch.source !== source) continue;
+            if (subject && ((ch.meta || {}).subject || "") !== subject) continue;
+          }
           const dl = this.lens[cid];
           const sc = w * idf * (tf * 2.2) / (tf * 1.2 + 0.25 + 0.75 * dl / this.avg);
           scores.set(cid, (scores.get(cid) || 0) + sc);
@@ -176,9 +181,9 @@
     return String(window.__JIGU_WORKER_URL__ || "").replace(/\/+$/, "");
   }
 
-  async function answer(question, history) {
+  async function answer(question, history, subject, source) {
     const t0 = performance.now();
-    const hits = await RAG.search(question, 6);
+    const hits = await RAG.search(question, 6, subject || "", source || "");
     const sources = hits.map(h => {
       const meta = Object.assign({}, h.meta || {});
       delete meta.paper_id; // 静态版不含论文 PDF
@@ -198,7 +203,7 @@
           body: JSON.stringify({
             question,
             history: (history || []).slice(-6),
-            hits: hits.slice(0, 5).map(h => ({ source: h.source, title: h.title, loc: h.loc, text: String(h.text).slice(0, 900) })),
+            hits: hits.slice(0, 5).map(h => ({ source: h.source, sub: h.sub || "", title: h.title, loc: h.loc, text: String(h.text).slice(0, 1000) })),
           }),
         });
         const d = await resp.json().catch(() => null);
@@ -257,7 +262,7 @@
     }
     if (p === "/api/qa") {
       const q = String((o.body && o.body.question) || "").trim();
-      return answer(q, (o.body && o.body.history) || []);
+      return answer(q, (o.body && o.body.history) || [], String((o.body && o.body.subject) || ""), String((o.body && o.body.source) || ""));
     }
     throw new Error("静态演示版不支持该操作：" + path);
   };

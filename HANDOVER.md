@@ -347,3 +347,31 @@ scripts/
 - **当前配置** `static-config.json`：`{"worker_url":"https://wenheng-spark-proxy.zhaoxingz886.workers.dev","spark_model":"spark-x2.6"}`。
 - **验证**：Worker `/health` OK；带生产 Origin 的 `/qa` 返回星火生成答案（约 4s）；错误 Origin 返回 403；线上 Pages 旧地址已更新，问学问答标签为「星火生成」。
 - **重部署**：`cd worker && npx wrangler@4 deploy`（改 key：`npx wrangler@4 secret put SPARK_API_KEY`）；换 Worker 地址后改 `static-config.json` 再 `python3 scripts/build_pages.py` 并推送。
+
+
+---
+
+## 16. 知识库多源扩容与双层语料架构（2026-12-31）
+
+### 16.1 为什么做两层
+姚建彬老师《关于〈比较文学概论〉讲义的说明》明确写“讲义不得分享给第三方”，而 GitHub 仓库是公开的，故不能把私有语料放进 `data/qa_corpus.json` 再只在导出 `docs/` 时过滤。最终方案：
+- **公开层**：`data/qa_corpus.json` 只含公开块（2,459 块，约 5.03 MB）：教材对照 658、研究论文 700、复习问答 980（6 门专业课剔除讲义来源题后的题，不含习概）、课堂笔记 121（用户整理的 `文选精读笔记.md` 切块，附核对纸本《文选》提示）。13 个 `meta.subject`。
+- **私有层**：`data/local_corpus.json` 只存本机（2,240 块，已 gitignore）：讲义出处复习题 111、课程讲义 346、教材正文 1,307、课堂录音 40（ima 同步到 Obsidian 的 7 篇精修纪要，已剔除串课段落）、课件要点 220、课堂笔记 216。`.gitignore` 已忽略，**切勿 `git add -f`**。
+- **合并**：`server.py` `RAG.ensure()` 启动时合并两份并重排 `id`，共 4,699 块。`build_pages.py` 用公开 `qa_corpus.json` 的 counts 覆盖公网 `meta.json`。
+
+### 16.2 检索、生成与前端
+- 本地与静态 `RAG.search` / `qa_answer` 支持 `subject`、`source` 过滤；`/api/qa` 请求体可加 `subject`、`source`。
+- 本地星火 system prompt 限定检索范围、课堂口径优先、容错 OCR/转写同音错字（“凤间/民间”“意志文明/异质文明”）、正文约 700 字。星火 `stream:false` 非流式生成约 20–45 秒，测试等待超时需 90 秒。
+- 本地测静态版星火跨域需用 **8898 端口**（Worker Origin 白名单）。
+- 前端：筛选器、8 张带 `data-subject` 推荐卡、8 类来源徽章、Markdown 转义后渲染（粗体/标题/列表/`[资料n]`）、`meta.tb_course` 非对照块显示「查看本课教材对照 →」。
+- 手机端防撑宽：聊天态 `.composer::before` 原为 `left:-44px; right:-44px` 绝对定位渐变背景，伪元素会把视口撑到 417px+。已改为 `left:-12px; right:-12px` 并加 `html, body { overflow-x: clip; }`（`clip` 不破坏 `position: sticky`）。
+
+### 16.3 语料重建
+`/usr/bin/python3 scripts/build_kb_corpus.py`（幂等：只从 `qa_corpus.json` 保留 `meta.kind in ("textbook","paper")` 的 1,358 块基座，其余重新生成），跑完再跑 `python3 scripts/build_pages.py`。
+- 依赖部分 `/tmp` 缓存（`/tmp/quiz_build/final_bank.json`、`folk_ch/`、`etwx_jiangyi_pages.json`、`ling_pages.json`、`/tmp/cl_new/full_txt/`、`/tmp/ocr_tool/comp_book_ocr.json`、`book_ocr_all.json`），若 `/tmp` 被清需从原始材料重新提取。`data/local_corpus.json` 已生成在仓库中，不受 `/tmp` 清理影响。
+- Obsidian 库路径读 `~/Library/Application Support/obsidian/obsidian.json`；iCloud dataless 文件由脚本 `ensure_local()` 执行 `brctl download` 并轮询 `st_blocks>0`。
+
+### 16.4 测试、Git 与 Pages 队列
+- 回归：先起 `PORT=8765 python3 server.py`，再 `python3 scripts/e2e.py`（期望 `DONE: all e2e checks passed`）。
+- 提交前确认不含 `data/local_corpus.json`、`data/settings.json`、`data/notes.json`、`kb/`。本机 token 在 osxkeychain（无 `workflow` scope）。
+- GitHub Pages：`8c8b93d` 的 run `52789945340` 自 `2026-12-30T16:18:09Z` 起一直 `PENDING/Waiting`（未分到 runner）。避免手动频繁 `POST /pages/builds`；push 新 commit 会自动触发新 run 替换旧 run。

@@ -3,6 +3,8 @@ kb/
 # 本地密钥与用户补录数据（绝不入库）
 data/settings.json
 data/notes.json
+# 本地私有知识库（讲义/教材OCR/课堂录音，绝不上公网或 git）
+data/local_corpus.json
 # 工具/系统文件
 .workbuddy/
 __pycache__/

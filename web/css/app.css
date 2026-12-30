@@ -289,6 +289,18 @@ p { margin: 0; }
 .sc-kind { font-size: 10px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; letter-spacing: .03em; }
 .sc-kind.k-textbook { background: var(--red-soft); color: var(--red); }
 .sc-kind.k-paper { background: var(--jade-soft); color: var(--jade); }
+.sc-kind.k-quiz { background: var(--gold-soft); color: var(--gold); }
+.sc-kind.k-lecture { background: #e3eaf2; color: #36587a; }
+.sc-kind.k-recording { background: #f1e4ec; color: #7a4468; }
+.sc-kind.k-book { background: #ece6d9; color: #665030; }
+.sc-kind.k-slides { background: #e3edf1; color: #456a7a; }
+.sc-kind.k-note { background: #f5e7df; color: #8a4c34; }
+.qa-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 16px; border-bottom: 1px solid var(--line-2); background: var(--surface-2); border-radius: inherit; }
+.qf-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.qf-item label { font-size: 12px; color: var(--muted); white-space: nowrap; font-family: var(--serif); }
+.qf-item select { font-size: 12.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: min(48vw, 220px); cursor: pointer; outline: none; }
+.qf-item select:focus { border-color: var(--gold); }
+.qf-hint { font-size: 11px; color: var(--faint); margin-left: auto; }
 .sc-sub { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .sc-score { font-family: var(--mono); font-size: 10px; color: var(--faint); }
 .sc-title { font-family: var(--serif); font-size: 13px; line-height: 1.5; color: var(--ink); font-weight: 600; }
@@ -1079,3 +1091,20 @@ mark.hl { background: linear-gradient(180deg, transparent 44%, rgba(210, 158, 58
 .view-head .lede b { color: var(--ink); font-weight: 600; }
 .view-head .lede-note { margin-top: 6px; font-size: 12px; line-height: 1.85; color: var(--muted); }
 @media (max-width: 600px) { .view-head .lede-note { font-size: 11.5px; } }
+
+/* 问答正文 Markdown 渲染与移动端防溢出 */
+.msg-body, .answer-card, .answer-text, .bubble-user, .sources-block, .source-card { min-width: 0; }
+.answer-text, .sc-snip, .sc-loc, .sc-title, .src-excerpt, .bubble-user { overflow-wrap: anywhere; word-break: break-word; }
+.answer-text strong { font-weight: 600; color: var(--ink); }
+.answer-text .ans-h { font-family: var(--serif); font-weight: 600; font-size: 15px; color: var(--ink); margin: 10px 0 4px; line-height: 1.6; }
+.answer-text .ans-h:first-child { margin-top: 0; }
+.answer-text .ans-li { position: relative; padding-left: 14px; margin: 3px 0; }
+.answer-text .ans-li::before { content: "·"; position: absolute; left: 3px; color: var(--gold); font-weight: 700; }
+@media (max-width: 640px) {
+  .qa-filters { padding: 8px 10px; gap: 6px 10px; }
+  .qf-hint { display: none; }
+}
+
+/* 问学聊天态防横向撑宽：composer 渐变伪元素不再越出视口，且不影响 sticky */
+html, body { overflow-x: clip; }
+.chat-shell.has-chat .composer::before { left: -12px; right: -12px; }

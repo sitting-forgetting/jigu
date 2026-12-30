@@ -2,23 +2,34 @@
 (function () {
   const App = window.App;
   const SUGGESTS = [
-    { tag: "古典文献学", q: "六种古典文献学教材分别怎么讲“校勘四法”？" },
-    { tag: "文学理论", q: "童庆炳《文学理论教程》（第五版）十六章怎么安排？与《文学理论新编》、马工程本、韦勒克本、文学原理本有何不同？" },
-    { tag: "古代文学", q: "袁行霈《中国文学史》与游国恩本、章培恒本对先秦两汉文学的编次有何异同？" },
-    { tag: "现当代文学", q: "朱栋霖本《中国现代文学史》与钱理群《中国现代文学三十年》、洪子诚《中国当代文学史》的章节如何对应？" },
-    { tag: "古代汉语", q: "王力《古代汉语》的通论（一）至（三十二）讲了哪些内容？郭锡良本对应哪些常识？" },
-    { tag: "语言学", q: "叶蜚声《语言学纲要》与董秀芳《语言学引论》、索绪尔《普通语言学教程》都把“语言是符号系统”放在哪一章？三家的讲法有何不同？" },
-    { tag: "批评史", q: "张少康《中国文学理论批评史教程》与王运熙、顾易生《中国文学批评史新编》、罗根泽《中国文学批评史》、黄霖主编《中国文学理论批评史》都把刘勰《文心雕龙》放在哪一章？各家的写法有何不同？" },
-    { tag: "目录学", q: "《七略》的六分法与《隋书·经籍志》的四分法有何不同？" },
-    { tag: "概念方法", q: "什么是辑佚？辑佚的基本方法与主要资源有哪些？" },
-    { tag: "前沿论文", q: "数字文献学的研究对象与议题有哪些？" },
+    { tag: "比较文学", subject: "比较文学概论", q: "什么是文学变异学？它和影响研究有什么区别？" },
+    { tag: "文选真题", subject: "文选精读", q: "结合鲍照《芜城赋》谈谈它的思想情感与艺术特点。" },
+    { tag: "语言学", subject: "语言学", q: "语言与言语为什么要区分开？这一划分对语言学研究有什么意义？" },
+    { tag: "外国文学史", subject: "外国文学史（二）", q: "惠特曼《草叶集》的思想内涵与自由体诗风有哪些特点？" },
+    { tag: "民间文学", subject: "民间文学概论", q: "民间文学是不是只有现实性和战斗性？它的审美与生活属性怎么理解？" },
+    { tag: "儿童文学", subject: "儿童文学导论", q: "儿童文学有哪些基本的儿童观？各自的代表作家作品是什么？" },
+    { tag: "教材对照", subject: "语言学", q: "叶蜚声《语言学纲要》与董秀芳《语言学引论》都把“语言是符号系统”放在哪一章？讲法有何不同？" },
+    { tag: "古典文献", subject: "古典文献学", q: "六种古典文献学教材分别怎么讲“校勘四法”？" },
+  ];
+
+  const SOURCE_ORDER = ["复习问答", "课程讲义", "课堂录音", "教材正文", "课件要点", "课堂笔记", "教材对照", "研究论文"];
+  const SUBJECT_ORDER = [
+    "比较文学概论", "语言学", "文选精读", "外国文学史（二）", "民间文学概论", "儿童文学导论",
+    "古典文献学", "文学理论", "古代文学", "现当代文学", "古代汉语", "文学批评史", "文献学与数字人文",
   ];
 
   function metaStats() {
     const m = (App.state.meta && App.state.meta.stats) || {};
+    const bySource = m.by_source && Object.keys(m.by_source).length ? m.by_source : { "教材对照": m.textbook_chunks || 0, "研究论文": m.paper_chunks || 0 };
+    let subjects = Array.isArray(m.subjects) ? m.subjects.slice() : [];
+    subjects.sort((a, b) => {
+      const ia = SUBJECT_ORDER.indexOf(a), ib = SUBJECT_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
     return {
       courses: m.courses || 7, books: m.full_toc_books || m.textbooks || 31, papers: m.papers || 24,
       chunks: m.chunks || 0, tbChunks: m.textbook_chunks || 0, pChunks: m.paper_chunks || 0,
+      bySource, subjects, hasLocal: !!m.has_local_corpus,
     };
   }
 
@@ -35,9 +46,12 @@
   }
 
   function kindClass(source) {
-    if (source === "教材对照") return "k-textbook";
-    if (source === "研究论文") return "k-paper";
-    return "";
+    const map = {
+      "教材对照": "k-textbook", "研究论文": "k-paper", "复习问答": "k-quiz",
+      "课程讲义": "k-lecture", "课堂录音": "k-recording", "教材正文": "k-book",
+      "课件要点": "k-slides", "课堂笔记": "k-note",
+    };
+    return map[source] || "";
   }
 
   function kindLabel(s) {
@@ -45,15 +59,25 @@
     return (s.source || "知识") + sub;
   }
 
-  function formatAnswer(text) {
+  function inlineFmt(t) {
     const esc = App.esc;
+    return esc(t)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[资料(\d+)\]/g, '<span class="cite-inline">[资料$1]</span>');
+  }
+
+  function formatAnswer(text) {
     return String(text || "").split("\n").map(line => {
       const t = line.trim();
-      if (!t) return "";
-      const safe = esc(t).replace(/\[资料(\d+)\]/g, '<span class="cite-inline">[资料$1]</span>');
-      if (/^——/.test(t) || /^——/.test(t.replace(/^　+/, ""))) return `<p class="ans-cite">${safe}</p>`;
-      if (/^\d+[.、]\s?/.test(t)) return `<p class="ans-num">${safe}</p>`;
-      return `<p class="ans-p">${safe}</p>`;
+      if (!t || /^-{3,}$/.test(t)) return "";
+      if (/^#{1,4}\s+/.test(t)) {
+        const h = t.replace(/^#{1,4}\s+/, "");
+        return `<p class="ans-h">${inlineFmt(h)}</p>`;
+      }
+      if (/^——/.test(t) || /^——/.test(t.replace(/^　+/, ""))) return `<p class="ans-cite">${inlineFmt(t)}</p>`;
+      if (/^[-*•]\s+/.test(t)) return `<p class="ans-li">${inlineFmt(t.replace(/^[-*•]\s+/, ""))}</p>`;
+      if (/^\d+[.、]\s?/.test(t)) return `<p class="ans-num">${inlineFmt(t)}</p>`;
+      return `<p class="ans-p">${inlineFmt(t)}</p>`;
     }).join("");
   }
 
@@ -65,6 +89,9 @@
     }
     if (meta.kind === "paper" && meta.paper_id !== undefined && !window.__JIGU_STATIC__) {
       actions.push(`<a class="btn" href="/files/paper/${meta.paper_id}" target="_blank" rel="noopener">查看论文原文 PDF ↗</a>`);
+    }
+    if (meta.kind !== "textbook" && meta.tb_course) {
+      actions.push(`<button class="btn" data-act="goto-tb" type="button">查看本课教材对照 →</button>`);
     }
     const m = App.modal({
       title: s.title || "来源摘录",
@@ -85,6 +112,11 @@
       m.close();
       App.openTextbook({ course: meta.course || "gudwen", tab: meta.tab || "units", unit: meta.unit || undefined, book: meta.book || undefined });
     };
+    const gotoTb = m.foot.querySelector('[data-act="goto-tb"]');
+    if (gotoTb) gotoTb.onclick = () => {
+      m.close();
+      App.openTextbook({ course: meta.tb_course, tab: "units" });
+    };
   }
 
   App.views.ask = {
@@ -97,25 +129,52 @@
       const history = [];
       let busy = false;
       const narrow = (window.innerWidth || 1024) < 640;
-      const ph = narrow ? "输入问题…" : "键入问题，例如：童庆炳本与韦勒克本对“文学的本质”各放在哪一章？";
+      const ph = narrow ? "键入问题或考点…" : "键入问题或考点，例如：《芜城赋》的思想情感与艺术特点";
+
+      const srcEntries = SOURCE_ORDER.filter(k => st.bySource[k] > 0);
+      Object.keys(st.bySource).forEach(k => { if (srcEntries.indexOf(k) < 0 && st.bySource[k] > 0) srcEntries.push(k); });
+      const tooltip = srcEntries.map(k => k + " " + st.bySource[k]).join(" · ");
+      const ledeScope = st.hasLocal
+        ? `当前为本机研习版：除教材目录对照、研究论文与复习问答外，已并入本机课程讲义、课件要点、教材正文、课堂笔记与课堂录音纪要，共 ${App.fmt(st.chunks)} 条知识切片。`
+        : `当前收录七门课程 ${st.books} 种教材的完整目录与主题对照、${st.papers} 篇研究论文，以及专业课复习问答和《文选》精读笔记整理，共 ${App.fmt(st.chunks)} 条知识切片。`;
+      const ledeNote = st.hasLocal
+        ? "本机另存的讲义原文、教材 OCR 与课堂录音纪要只在本机研习版检索，不会上传公网。OCR 与录音转写偶有同音错字，引用与答题前请按出处页码核对原书；文选篇目说明另附校勘提示。"
+        : "课堂讲义原文、教材全文与课堂录音纪要仅收在本人本机研习版，不在公网发布。回答仅供期末复习与研读参考，文选古诗文引用请以纸本《文选》（中华书局）核对。";
 
       const wrap = document.createElement("div");
       wrap.className = "view ask-view";
       wrap.innerHTML = `
         <header class="view-head">
           <div class="kicker"><span>问 学</span><i></i>检索增强问答</div>
-          <h1>向 ${st.courses} 门课程的教材与 ${st.papers} 篇论文提问</h1>
-          <p class="lede"><b>文衡</b>面向汉语言文学专业同学与文学、语言爱好者，把古典文献学、文学理论、中国古代文学、中国现当代文学、古代汉语、语言学概论、中国文学批评史七门课程 ${st.books} 种教材的目录按知识主题横向对齐，配自选 2–3 本对比、选书排行与带出处的问学，供选教材、期末复习、考研备考和论文选题参考。回答只依据本地知识库：${st.books} 种教材的完整目录与主题对照，${st.papers} 篇数字文献学与目录校勘研究论文；每条回答都附可核查的出处。</p>
-          <p class="lede lede-note">目前课程与教材还不算全面，正在持续更新：现代汉语、比较文学概论等课程，以及古代汉语等已有课程的更多教材版本会陆续补充；已有目录、页码与对照也会继续校订。内容仅供学习研读参考，发现错漏欢迎反馈。</p>
+          <h1>问教材、问讲义，也问课堂与考点</h1>
+          <p class="lede"><b>文衡</b>把多门汉语言文学课程的教材目录对照、研究论文与复习资料汇到一处，先检索、后作答，每条结论都附可核查的出处与页码。${ledeScope}</p>
+          <p class="lede lede-note">${ledeNote}</p>
           <div class="stat-strip">
-            <div class="stat"><b>${st.courses}</b><span>门课程</span></div>
+            <div class="stat"><b>${st.courses}</b><span>门教材对照课</span></div>
             <div class="stat"><b>${st.books}</b><span>教材全目录</span></div>
             <div class="stat"><b>${st.papers}</b><span>研究论文</span></div>
-            <div class="stat" title="教材对照 ${st.tbChunks} · 研究论文 ${st.pChunks}"><b>${App.fmt(st.chunks)}</b><span>知识切片</span></div>
+            <div class="stat" title="${App.esc(tooltip)}"><b>${App.fmt(st.chunks)}</b><span>知识切片</span></div>
           </div>
         </header>
 
         <section class="chat-shell">
+          <div class="qa-filters">
+            <div class="qf-item">
+              <label for="qa-subject">课程范围</label>
+              <select id="qa-subject">
+                <option value="">全部课程</option>
+                ${st.subjects.map(s => `<option value="${App.esc(s)}">${App.esc(s)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="qf-item">
+              <label for="qa-source">资料类型</label>
+              <select id="qa-source">
+                <option value="">全部类型</option>
+                ${srcEntries.map(k => `<option value="${App.esc(k)}">${App.esc(k)}（${st.bySource[k]}）</option>`).join("")}
+              </select>
+            </div>
+            <span class="qf-hint" id="qa-scope-hint">筛选仅作用于下一次提问</span>
+          </div>
           <div class="chat-stream" id="qa-stream"></div>
           <div class="composer">
             <div class="composer-box">
@@ -137,6 +196,8 @@
       const input = wrap.querySelector("#qa-input");
       const sendBtn = wrap.querySelector("#qa-send");
       const hintEl = wrap.querySelector("#qa-mode-hint");
+      const subjectSel = wrap.querySelector("#qa-subject");
+      const sourceSel = wrap.querySelector("#qa-source");
 
       App.onSettingsChanged = () => { hintEl.textContent = modeHint(); };
       hintEl.textContent = modeHint();
@@ -154,16 +215,22 @@
           <div class="chat-empty" id="qa-empty">
             <div class="empty-mark">问</div>
             <h2>从哪里问起？</h2>
-            <p>可以问一个概念，可以比较两门课程里几家教材的章节安排，也可以让助手核对某段论述的出处。</p>
+            <p>可以直接点下面的期末考点发问（会自动帮你圈定课程范围），也可以在上方下拉框里自选课程与资料类型。</p>
             <div class="suggest-grid">
-              ${SUGGESTS.map(s => `<button class="suggest-card" type="button" data-q="${App.esc(s.q)}">
+              ${SUGGESTS.map(s => `<button class="suggest-card" type="button" data-q="${App.esc(s.q)}" data-subject="${App.esc(s.subject || "")}">
                 <span class="sg-tag">${App.esc(s.tag)}</span>
                 <span class="sg-q">${App.esc(s.q)}</span>
                 <span class="sg-arrow">↗</span>
               </button>`).join("")}
             </div>
           </div>`;
-        stream.querySelectorAll(".suggest-card").forEach(b => b.onclick = () => send(b.dataset.q));
+        stream.querySelectorAll(".suggest-card").forEach(b => b.onclick = () => {
+          const subj = b.dataset.subject || "";
+          const hasOpt = Array.from(subjectSel.options).some(o => o.value === subj);
+          subjectSel.value = hasOpt ? subj : "";
+          sourceSel.value = "";
+          send(b.dataset.q);
+        });
       }
 
       function hideEmpty() {
@@ -198,7 +265,7 @@
         return el;
       }
 
-      function fillAnswer(el, data) {
+      function fillAnswer(el, data, scopeLabel) {
         const sources = data.sources || [];
         const mode = data.mode || "local";
         const modeCls = mode === "spark" ? "m-spark" : mode === "local-fallback" ? "m-fallback" : "m-local";
@@ -212,6 +279,7 @@
                 <span class="mode-tag ${modeCls}"><i></i>${modeLabel}</span>
                 <span>命中 ${sources.length} 条依据</span>
                 <span>${App.fmt(data.ms || 0)} ms</span>
+                ${scopeLabel ? `<span title="本次检索范围">范围：${App.esc(scopeLabel)}</span>` : ""}
                 <button class="act-btn" type="button" data-act="copy">复制回答</button>
               </div>
             </div>
@@ -257,9 +325,12 @@
         sendBtn.disabled = true;
         appendUser(q);
         const pending = appendPending();
+        const subj = subjectSel.value || "";
+        const src = sourceSel.value || "";
+        const scopeLabel = (subj || "全部课程") + " · " + (src || "全部类型");
         try {
-          const data = await App.api("/api/qa", { method: "POST", body: { question: q, history: history.slice(-6) } });
-          fillAnswer(pending, data);
+          const data = await App.api("/api/qa", { method: "POST", body: { question: q, history: history.slice(-6), subject: subj, source: src } });
+          fillAnswer(pending, data, scopeLabel);
           history.push({ role: "user", content: q });
           history.push({ role: "assistant", content: String(data.answer || "").slice(0, 1500) });
         } catch (e) {
