@@ -330,15 +330,18 @@ def rerank_concept(query, chunks, rows, topk, filter_source=""):
             title = ch.get("title") or ""
             txt_clean = clean_cjk(ch.get("text") or "")
             in_title = bool(core and len(core) >= 2 and core in title)
+            title_core = re.sub(r"[《》〈〉]", "", re.sub(r"[（(].*?[）)]", "", title).strip()).strip()
+            exact_title = bool(core and len(core) >= 2 and title_core == core)
             occ = txt_clean.count(core) if (core and len(core) >= 2) else 0
             mul = base_mul.get(role, 1.0)
             if role in ("term_qa", "concept_entry") and not in_title:
                 mul = 0.8 if role == "term_qa" else 0.22  # 其它词条正文顺带提及该词，不应压过本词条
             elif role == "concept_entry" and (ch.get("meta") or {}).get("variant") == "detail":
                 mul = 1.42  # 同概念「内涵与例证」卡：紧随标准定义词条之后，不让它抢定义位
-            t_bonus = 1.25 if in_title else 1.0
-            # 含“X，是指……”明确定义句式的块优先放在最前
-            def_hit = bool(core and re.search(re.escape(core) + r"[，,]?是指", txt_clean))
+            t_bonus = (1.65 if exact_title else 1.25) if in_title else 1.0
+            # 首段含“X是……/X，是指……/X（英文）是……”明确定义句式的块优先放在最前
+            def_pat = re.escape(core) + r"[\"”’]?(?:[（(][^）)]{0,20}[）)])?[，,]?\s*是"
+            def_hit = bool(core and len(core) >= 2 and re.search(def_pat, txt_clean[:120]))
             def_bonus = 1.3 if def_hit else 1.0
             occ_bonus = 1.1 if occ >= 2 else (0.75 if (occ <= 1 and not in_title) else 1.0)
             nr["adj"] = f * mul * t_bonus * def_bonus * occ_bonus
@@ -347,9 +350,13 @@ def rerank_concept(query, chunks, rows, topk, filter_source=""):
                     nr["adj"] = nr["adj"] * 1.3
                 c_list.append(nr)
             else:
+                nr["tcore"] = title_core
+                nr["variant"] = (ch.get("meta") or {}).get("variant") or ""
                 ab.append(nr)
         else:
             nr["adj"] = f
+            nr["tcore"] = ""
+            nr["variant"] = ""
             ab.append(nr)
 
     ab.sort(key=lambda x: (-x["adj"], -x["final"]))
@@ -366,24 +373,69 @@ def rerank_concept(query, chunks, rows, topk, filter_source=""):
         return toc_list[:topk]
 
     main_n = max(3, topk - 1) if topk >= 4 else topk
-    # 同一教材小节的正文块最多取 3 条，给讲义、笔记与其它视角留出前排名额
-    main, title_cnt = [], {}
+    # 概念型查询的结构性词条顺序：
+    # 第 1 位：本概念标准定义词条；第 2 位：本概念「内涵与例证」词条；
+    # 其后主材料位：教材正文、讲义、非重复名解的复习问答等实质材料（邻近概念词条只作兜底）；
+    # 末位：教材主题对照卡（若有）。
+    own_def, own_detail, other_mat, near_entry = [], [], [], []
     for r in ab:
-        ch = chunks[r["cid"]]
-        if content_role(ch) == "book_body":
+        role_r = content_role(chunks[r["cid"]])
+        if role_r == "concept_entry" and r.get("tcore") == core and r.get("variant") != "detail":
+            own_def.append(r)
+        elif role_r == "concept_entry" and r.get("tcore") == core and r.get("variant") == "detail":
+            own_detail.append(r)
+        elif role_r != "concept_entry":
+            # 与词条正文高度同源的原名解题块降后，避免卡片内容重复
+            r["adj"] = r["adj"] * (0.5 if (r.get("tcore") == core and role_r == "term_qa") else 1.0)
+            other_mat.append(r)
+        else:
+            near_entry.append(r)
+    own_def.sort(key=lambda x: -x["adj"])
+    own_detail.sort(key=lambda x: -x["adj"])
+    other_mat.sort(key=lambda x: -x["adj"])
+    near_entry.sort(key=lambda x: -x["adj"])
+
+    main, used, title_cnt = [], set(), {}
+    def push(r):
+        cid = r["cid"]
+        if cid in used:
+            return False
+        ch = chunks[cid]
+        if content_role(ch) == "book_body" and len(main) >= 2:
             tkey = ch.get("title") or ""
             if title_cnt.get(tkey, 0) >= 3:
-                continue
+                return False
             title_cnt[tkey] = title_cnt.get(tkey, 0) + 1
+        used.add(cid)
         main.append(r)
+        return True
+
+    if own_def:
+        push(own_def[0])
+    if own_detail and len(main) < main_n:
+        push(own_detail[0])
+    for r in other_mat:
         if len(main) >= main_n:
             break
+        push(r)
+    if filter_source == "概念词条":
+        for r in near_entry:
+            if len(main) >= main_n:
+                break
+            push(r)
+
     out = list(main)
-    # 末尾留 1 个位置给教材对比（主材料足够时）；主材料不足时最多补 2 条对比映射
-    if c_list and len(out) < topk:
-        out.append(c_list[0])
-    if len(out) < topk and len(c_list) > 1 and len(main) < main_n:
-        out.append(c_list[1])
+    for r in c_list:
+        if len(out) >= topk:
+            break
+        if all(x["cid"] != r["cid"] for x in out):
+            out.append(r)
+    tail_pool = other_mat + own_detail + own_def[1:] + (near_entry if filter_source == "概念词条" else [])
+    for r in tail_pool:
+        if len(out) >= topk:
+            break
+        if all(x["cid"] != r["cid"] for x in out):
+            out.append(r)
     if not out and toc_list:
         out = toc_list[:1]
     return out
@@ -443,8 +495,10 @@ class RAG:
     def _in_scope(self, ch, subject, source):
         if source and ch.get("source") != source:
             return False
-        if subject and (ch.get("meta") or {}).get("subject", "") != subject:
-            return False
+        if subject:
+            m = ch.get("meta") or {}
+            if m.get("subject", "") != subject and subject not in (m.get("subjects") or []):
+                return False
         return True
 
     def search(self, query, topk=6, subject="", source="", mode="hybrid"):
@@ -635,7 +689,7 @@ def concept_system_prompt(scope_note=""):
     return (
         "你是「文衡·问学」的汉语言文学概念释义助手，熟悉汉语言文学专业各门课程，写作风格参考维基百科百科词条的准确、直白与条理。" + (scope_note or "") +
         "用户正在检索一个专业概念或文学主题，请严格按以下结构与分寸回答："
-        "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给这个概念下一个完整、准确的定义，并点明其核心属性或学科定位（例如“**审美意识形态**，是指……，是……”）。第一句就直接陈述概念是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。"
+        "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给出该概念、思潮流派、人物或著作是什么，下定义并点明其核心属性或学科/历史定位（例如“**审美意识形态**，是指……”“**浪漫主义**是18世纪末至19世纪初……文学思潮”“**文心雕龙**，是南朝刘勰撰著的……”）。第一句就直接陈述条目本身是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。"
         "2. 主体部分（用 2–4 个简短小标题或分点，标题概括具体内涵要点）：依据参考资料把概念本身讲透——核心内涵的几个规定层面、基本特征、理论渊源或典型例证/代表观点。必须写出实质性的学术内容与界定原句，不要空泛复述“第几章第几节讲什么”；课堂讲义与任课教师口径与教材正文并重参考。"
         "3. 末尾补充小节（仅当参考资料里含有标为【教材对照参考】的材料时才写，标题固定用“教材对照与位置”）：用 2–4 句话简要说明该概念在不同教材中的位置安排或界定侧重有何异同（引用对应 [资料n]）。如果资料里没有这类对照材料则直接省略本节。本节篇幅不超过全文的五分之一。"
         "通用要求：引用处在句末标注 [资料n]；OCR 与转写偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；参考资料不足以支撑的部分明确说明，不要编造。"
@@ -662,7 +716,7 @@ def local_answer(question, hits):
             ov = len(toks & set(RAG.tokenize(s)))
             if ov:
                 score = ov * 1.2 + min(len(s), 90) / 90 * 0.6 + (0.35 if rank == 0 else 0.15 if rank == 1 else 0)
-                if concept_q and re.search(r"是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说", s) and len(s) <= 230:
+                if concept_q and re.search(r"是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说|^.{1,26}是", s) and len(s) <= 230:
                     score += 3.5 + (1.2 if core and core in s else 0)
                 cand.append((score, rank, s, h))
     cand.sort(key=lambda x: -x[0])
@@ -824,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        if "/api/health" in (args[0] if args else ""):
+        if "/api/health" in str(args[0] if args else ""):
             return
         sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
 

@@ -411,3 +411,11 @@ scripts/
    - 概念型走百科词条结构：首段独立给完整定义（不加“综合回答”等标题，不以章节目录开头）→ 2–4 个实质内涵小标题/分点 → 最后一个小节「教材对照与位置」（仅当上下文有对照参考时写，篇幅 ≤ 1/5）。上下文给星火时给每条标 `【概念词条标准释义】`/`【教材对照参考（只供最后对照小节用）】` 等标签。
    - 本机走 `server.py` `qa_answer`；公网走 Cloudflare Worker（`worker/spark-worker.js`），前端在 `/qa` body 里传 `concept: true` 与每项 `role_label`，Worker 支持 `concept` 时取 6 条材料并用 `CONCEPT_SYSTEM_PROMPT`。Worker 已部署至 `https://wenheng-spark-proxy.zhaoxingz886.workers.dev`。
    - 概念型回答首段带浅金底导语样式（`.answer-card.is-concept`）。
+
+
+### 2026-12-31 全库百科词条化升级（842 概念 / 1,684 卡 / 12 科目）
+- 源数据：`data_src/concept_cards_all.json`（1,684 张卡、842 个独立 term，无类书词条）。包含：童庆炳《文学理论教程》72 概念双段卡、全题库 275+ 名词解释参考答案直转标准定义卡、各科核心概念/流派/著作补充种子（星火 spark-x2.6 生成 `[定义]`+`[详解]` 双段，0 失败）。同 term 跨科目不重复建卡，改为把科目并入 `meta.subjects` 数组实现跨科共享。
+- 入库：`scripts/apply_concept_cards.py` 以 `source="概念词条"` 全量替换公开库中的旧 `concept_entry` 块，公开库共 4,143 块，全量重算 `data/qa_vec.f32`（4143×512，8.08 MB）并同步 `data/vec_meta.json`；本机合并私有库（含童庆炳 405 块等 1,716 块教材正文 OCR，已清洗汉字间空格）共 6,788 块（私有库不入 git）。
+- 跨科过滤：`meta.subject == subject or subject in meta.subjects` 已同步到 `server.py` `_in_scope`、`scripts/vec_query_worker.py`、`web/js/static-api.js`、`web/js/vec-browser.js` 共 4 处；重排 `subjects` 加权与 exact_title 1.65 加成一致。
+- 概念重排确定性分层（`server.py` `rerank_concept` 与 `vec-browser.js` `rerank`）：① `own_def`（本概念 def 词条）保底第 1 → ② `own_detail`（同概念内涵例证卡）第 2 → ③ `other_mat`（非 `concept_entry` 的教材正文、讲义、复习问答等实质材料，最多 3 张，同名原题库 `term_qa` 块 adj×0.5 避免与第 1 卡重复）→ ④ `theme_map` 教材对照卡收尾；邻近概念词条 `near_entry` 仅在用户主动筛选 `source="概念词条"` 时补位，不再硬塞进「六书」等查询的第 3–5 卡。
+- 提示词与 Worker：`CONCEPT_SYSTEM_PROMPT`（`worker/spark-worker.js`）与 `server.py` `concept_system_prompt` 首段兼容概念、流派、人物、著作（如「审美意识形态」「浪漫主义」「文心雕龙」），无对照材料时不强行写对照小节。Worker 因 `npx wrangler` 卡死改用 Cloudflare REST API PUT multipart 部署（`keep_bindings:["secret_text"]` 保留 `SPARK_API_KEY` 等密钥，bindings 内切勿重复声明 `secret_text` 否则报 10021）。

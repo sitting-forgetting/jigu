@@ -21,16 +21,21 @@ CACHE = os.path.expanduser("~/.cache/jigu-rag")
 
 
 def load_corpus_meta():
-    subs, srcs = [], []
+    subs, srcs, sub_sets = [], [], []
     for fn in ("qa_corpus.json", "local_corpus.json"):
         p = os.path.join(DATA, fn)
         if not os.path.isfile(p):
             continue
         d = json.load(open(p, encoding="utf-8"))
         for ch in d.get("chunks") or []:
-            subs.append((ch.get("meta") or {}).get("subject", "") or "")
+            m = ch.get("meta") or {}
+            subj0 = m.get("subject", "") or ""
+            subs.append(subj0)
             srcs.append(ch.get("source", "") or "")
-    return subs, srcs
+            ss = set(m.get("subjects") or [])
+            ss.add(subj0)
+            sub_sets.append(ss)
+    return subs, srcs, sub_sets
 
 
 def main():
@@ -43,10 +48,12 @@ def main():
     if os.path.isfile(lv):
         parts.append(np.fromfile(lv, dtype=np.float32).reshape(-1, 512))
     mat = np.vstack(parts)
-    subs, srcs = load_corpus_meta()
+    subs, srcs, sub_sets = load_corpus_meta()
     if len(subs) != mat.shape[0]:
         subs = [""] * mat.shape[0]
         srcs = [""] * mat.shape[0]
+        sub_sets = [set() for _ in range(mat.shape[0])]
+    subj_mask_cache = {}
     subs_arr = np.asarray(subs)
     srcs_arr = np.asarray(srcs)
 
@@ -77,7 +84,9 @@ def main():
             sims = mat @ qv  # (N,)
             mask = np.ones(sims.shape[0], dtype=bool)
             if subject:
-                mask &= (subs_arr == subject)
+                if subject not in subj_mask_cache:
+                    subj_mask_cache[subject] = np.fromiter((subject in ss for ss in sub_sets), dtype=bool, count=len(sub_sets))
+                mask &= subj_mask_cache[subject]
             if source:
                 mask &= (srcs_arr == source)
             sims = np.where(mask, sims, -1.0)

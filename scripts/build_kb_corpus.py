@@ -767,7 +767,27 @@ LOCAL_EXTRA = []
 
 
 def build_concept_entries(out):
-    """合并整理好的文学理论核心概念百科词条（公开库可发布，非教材全文复制）。"""
+    """合并整理好的全库概念百科词条（公开库可发布，非教材全文复制）。优先读取全库统一卡片表。"""
+    all_path = os.path.join(os.path.dirname(DATA), "data_src", "concept_cards_all.json")
+    if os.path.isfile(all_path):
+        cards = json.load(open(all_path, encoding="utf-8"))
+        for c in cards:
+            subs = list(c.get("subjects") or ["文学理论"])
+            meta = {"kind": "concept_entry", "variant": c.get("variant", "def"),
+                    "subject": subs[0], "subjects": subs,
+                    "ref_book": c.get("ref_book", ""), "term": c.get("term", "")}
+            if c.get("tb_course"):
+                meta["tb_course"] = c["tb_course"]
+            body = c["body"].strip()
+            out.append({
+                "source": "概念词条",
+                "sub": f"{subs[0]}百科词条",
+                "title": c["title"],
+                "loc": c.get("loc", ""),
+                "text": body + "\n",
+                "meta": meta,
+            })
+        return
     src_path = os.path.join(os.path.dirname(DATA), "data_src", "concept_entries.json")
     if not os.path.isfile(src_path):
         return

@@ -193,7 +193,10 @@
     for (let cid = 0; cid < chunks.length; cid++) {
       const ch = chunks[cid];
       if (source && ch.source !== source) continue;
-      if (subject && ((ch.meta || {}).subject || "") !== subject) continue;
+      if (subject) {
+        const m = ch.meta || {};
+        if ((m.subject || "") !== subject && !(Array.isArray(m.subjects) && m.subjects.indexOf(subject) >= 0)) continue;
+      }
       let s = 0;
       let off = cid * dim;
       for (let j = 0; j < dim; j++) s += mat[off + j] * qv[j];
@@ -297,21 +300,26 @@
         const title = ch.title || "";
         const txtClean = V.cleanCJK(ch.text || "");
         const inTitle = !!(core && core.length >= 2 && title.indexOf(core) >= 0);
+        const titleCore = title.replace(/[（(].*?[）)]/g, "").replace(/[《》〈〉]/g, "").trim();
+        const exactTitle = !!(core && core.length >= 2 && titleCore === core);
         const occ = (core && core.length >= 2) ? txtClean.split(core).length - 1 : 0;
         let mul = baseMul[role] || 1.0;
         if ((role === "term_qa" || role === "concept_entry") && !inTitle) mul = role === "term_qa" ? 0.8 : 0.22;
         else if (role === "concept_entry" && ch.meta && ch.meta.variant === "detail") mul = 1.42;
-        const tBonus = inTitle ? 1.25 : 1.0;
-        const defHit = !!(core && new RegExp(core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[，,]?是指").test(txtClean));
+        const tBonus = inTitle ? (exactTitle ? 1.65 : 1.25) : 1.0;
+        const coreEsc = core ? core.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
+        const defHit = !!(coreEsc && new RegExp(coreEsc + "[\"”’]?(?:[（(][^）)]{0,20}[）)])?[，,]?\\s*是").test(txtClean.slice(0, 120)));
         const defBonus = defHit ? 1.3 : 1.0;
         const occBonus = occ >= 2 ? 1.1 : (occ <= 1 && !inTitle ? 0.75 : 1.0);
         nr.adj = f * mul * tBonus * defBonus * occBonus;
         if (role === "theme_map") {
           if (core && core.length >= 2 && (title.indexOf(core) >= 0 || txtClean.slice(0, 90).indexOf(core) >= 0)) nr.adj *= 1.3;
           cList.push(nr);
-        } else ab.push(nr);
+        } else { nr.tcore = titleCore; nr.variant = (ch.meta && ch.meta.variant) || ""; ab.push(nr); }
       } else {
         nr.adj = f;
+        nr.tcore = "";
+        nr.variant = "";
         ab.push(nr);
       }
     }
@@ -324,20 +332,44 @@
       return tocList.slice(0, topk);
     }
     const mainN = topk >= 4 ? Math.max(3, topk - 1) : topk;
-    const main = [], titleCnt = {};
+    const ownDef = [], ownDetail = [], otherMat = [], nearEntry = [];
     for (const r of ab) {
+      const roleR = V.contentRole(chunks[r.cid] || {});
+      if (roleR === "concept_entry" && r.tcore === core && r.variant !== "detail") ownDef.push(r);
+      else if (roleR === "concept_entry" && r.tcore === core && r.variant === "detail") ownDetail.push(r);
+      else if (roleR !== "concept_entry") {
+        r.adj = r.adj * ((r.tcore === core && roleR === "term_qa") ? 0.5 : 1.0);
+        otherMat.push(r);
+      } else nearEntry.push(r);
+    }
+    ownDef.sort(byAdj); ownDetail.sort(byAdj); otherMat.sort(byAdj); nearEntry.sort(byAdj);
+    const main = [], used = new Set(), titleCnt = {};
+    const push = (r) => {
+      if (used.has(r.cid)) return false;
       const ch = chunks[r.cid] || {};
-      if (V.contentRole(ch) === "book_body") {
+      if (V.contentRole(ch) === "book_body" && main.length >= 2) {
         const tkey = ch.title || "";
-        if ((titleCnt[tkey] || 0) >= 3) continue;
+        if ((titleCnt[tkey] || 0) >= 3) return false;
         titleCnt[tkey] = (titleCnt[tkey] || 0) + 1;
       }
-      main.push(r);
-      if (main.length >= mainN) break;
+      used.add(r.cid); main.push(r); return true;
+    };
+    if (ownDef.length) push(ownDef[0]);
+    if (ownDetail.length && main.length < mainN) push(ownDetail[0]);
+    for (const r of otherMat) { if (main.length >= mainN) break; push(r); }
+    if (filterSource === "概念词条") {
+      for (const r of nearEntry) { if (main.length >= mainN) break; push(r); }
     }
     const out = main.slice();
-    if (cList.length && out.length < topk) out.push(cList[0]);
-    if (out.length < topk && cList.length > 1 && main.length < mainN) out.push(cList[1]);
+    for (const r of cList) {
+      if (out.length >= topk) break;
+      if (!out.some(x => x.cid === r.cid)) out.push(r);
+    }
+    const tailPool = otherMat.concat(ownDetail, ownDef.slice(1), filterSource === "概念词条" ? nearEntry : []);
+    for (const r of tailPool) {
+      if (out.length >= topk) break;
+      if (!out.some(x => x.cid === r.cid)) out.push(r);
+    }
     if (!out.length && tocList.length) out.push(tocList[0]);
     return out;
   };

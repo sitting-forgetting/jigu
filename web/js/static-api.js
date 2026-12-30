@@ -83,7 +83,10 @@
           if (subject || source) {
             const ch = this.chunks[cid];
             if (source && ch.source !== source) continue;
-            if (subject && ((ch.meta || {}).subject || "") !== subject) continue;
+            if (subject) {
+              const m = ch.meta || {};
+              if ((m.subject || "") !== subject && !(Array.isArray(m.subjects) && m.subjects.indexOf(subject) >= 0)) continue;
+            }
           }
           const dl = this.lens[cid];
           const sc = w * idf * (tf * 2.2) / (tf * 1.2 + 0.25 + 0.75 * dl / this.avg);
@@ -108,7 +111,7 @@
       if (mode !== "keyword" && window.JiguVec && JiguVec.getState().state === "ready") {
         try { sims = await JiguVec.similarity(query, subject, source, this.chunks); } catch (e) { sims = null; }
       }
-      const inScope = (ch) => (!source || ch.source === source) && (!subject || ((ch.meta || {}).subject || "") === subject);
+      const inScope = (ch) => (!source || ch.source === source) && (!subject || ((ch.meta || {}).subject || "") === subject || (Array.isArray((ch.meta || {}).subjects) && ch.meta.subjects.indexOf(subject) >= 0));
       let pool;
       if (sims) {
         pool = JiguVec.fuse(scores, sims, this.chunks, topk, inScope).rows;
@@ -183,7 +186,7 @@
         toks.forEach(t => { if (st.has(t)) ov++; });
         if (!ov) continue;
         let score = ov * 1.2 + Math.min(s.length, 90) / 90 * 0.6 + (rank === 0 ? 0.35 : rank === 1 ? 0.15 : 0);
-        if (conceptQ && /是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说/.test(s) && s.length <= 230) {
+        if (conceptQ && /是指|指的是|定义为|所谓.{1,30}[，,]?[是指]|是一种|的一种基本|具体说|^.{1,26}是/.test(s) && s.length <= 230) {
           score += 3.5 + (core && s.indexOf(core) >= 0 ? 1.2 : 0);
         }
         cand.push({ score, rank, s, h });
@@ -240,7 +243,7 @@
   const CONCEPT_SYS_PROMPT =
     "你是「文衡·问学」的汉语言文学概念释义助手，熟悉汉语言文学专业各门课程，写作风格参考维基百科百科词条的准确、直白与条理。" +
     "用户正在检索一个专业概念或文学主题，请严格按以下结构与分寸回答：" +
-    "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给这个概念下一个完整、准确的定义，并点明其核心属性或学科定位（例如“**审美意识形态**，是指……，是……”）。第一句就直接陈述概念是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。" +
+    "1. 开篇第一段（不要加“综合回答”“概念释义”或任何标题，也不要编号）：用一段连贯的话（约110–180字）直接给出该概念、思潮流派、人物或著作是什么，下定义并点明其核心属性或学科/历史定位（例如“**审美意识形态**，是指……”“**浪漫主义**是18世纪末至19世纪初……文学思潮”“**文心雕龙**，是南朝刘勰撰著的……”）。第一句就直接陈述条目本身是什么，严禁以“某教材在第几章论述它”“该概念下设几节”这类目录或位置信息开头。" +
     "2. 主体部分（用 2–4 个简短小标题或分点，标题概括具体内涵要点）：依据参考资料把概念本身讲透——核心内涵的几个规定层面、基本特征、理论渊源或典型例证/代表观点。必须写出实质性的学术内容与界定原句，不要空泛复述“第几章第几节讲什么”；课堂讲义与任课教师口径与教材正文并重参考。" +
     "3. 末尾补充小节（仅当参考资料里含有标为【教材对照参考】的材料时才写，标题固定用“教材对照与位置”）：用 2–4 句话简要说明该概念在不同教材中的位置安排或界定侧重有何异同（引用对应 [资料n]）。如果资料里没有这类对照材料则直接省略本节。本节篇幅不超过全文的五分之一。" +
     "通用要求：引用处在句末标注 [资料n]；OCR 与转写偶有同音错字（如“凤间”即“民间”、“意志文明”即“异质文明”），请按语境理解勿照抄错字；参考资料不足以支撑的部分明确说明，不要编造。";
