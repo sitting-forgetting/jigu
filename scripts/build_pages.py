@@ -46,10 +46,11 @@ def main():
     os.makedirs(OUT)
 
     # 1. 前端静态文件
-    for sub in ("css", "js", "covers"):
+    for sub in ("css", "js", "covers", "vendor"):
         src = os.path.join(WEB, sub)
         dst = os.path.join(OUT, sub)
-        shutil.copytree(src, dst)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst)
     for dirpath, _, files in os.walk(os.path.join(OUT, "js")):
         for name in files:
             if not name.endswith(".js"):
@@ -89,7 +90,7 @@ def main():
         return hashlib.md5(open(path, "rb").read()).hexdigest()[:8]
 
     html = _re.sub(r'(\./css/app\.css)(\?v=[^"]*)?', lambda m: m.group(1) + "?v=" + _h(os.path.join(OUT, "css", "app.css")), html)
-    for js_name in ("static-api.js", "core.js", "qa.js", "textbook.js"):
+    for js_name in ("static-api.js", "vec-browser.js", "core.js", "qa.js", "textbook.js"):
         html = _re.sub(r'(\./js/' + _re.escape(js_name) + r')(\?v=[^"]*)?',
                        lambda m, j=js_name: m.group(1) + "?v=" + _h(os.path.join(OUT, "js", j)), html)
     open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
@@ -110,6 +111,7 @@ def main():
     meta["stats"]["by_source"] = by_src
     meta["stats"]["subjects"] = pub_counts.get("subjects") or []
     meta["stats"]["has_local_corpus"] = False
+    meta.setdefault("stats", {})["vector"] = {"model": "bge-small-zh-v1.5", "dim": 512, "available": True}
     dump(os.path.join(OUT, "api", "meta.json"), meta)
 
     courses = server.courses_public()
@@ -129,6 +131,9 @@ def main():
         dump(os.path.join(OUT, "api", "textbook_%s.json" % cid), payload)
 
     shutil.copyfile(os.path.join(DATA, "qa_corpus.json"), os.path.join(OUT, "api", "qa_corpus.json"))
+    vec_f32 = os.path.join(DATA, "qa_vec.f32")
+    if os.path.isfile(vec_f32):
+        shutil.copyfile(vec_f32, os.path.join(OUT, "api", "qa_vec.f32"))
 
     # 3. GitHub Pages 标记（关闭 Jekyll，避免下划线/大文件处理）
     open(os.path.join(OUT, ".nojekyll"), "w").close()

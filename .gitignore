@@ -5,6 +5,7 @@ data/settings.json
 data/notes.json
 # 本地私有知识库（讲义/教材OCR/课堂录音，绝不上公网或 git）
 data/local_corpus.json
+data/local_vec.f32
 # 工具/系统文件
 .workbuddy/
 __pycache__/

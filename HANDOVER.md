@@ -381,3 +381,11 @@ scripts/
 - 嵌入方式：`web/index.html` 新增 `data-nav="quiz"` 导航项与 `<main>` 之外的常驻 `<section id="quiz-embed">`（内含 `<iframe data-src="quiz.html">`）；`web/js/core.js` 的 `App.route` 对 `name === "quiz"` 单独分支：首次进入才给 iframe 设 `src`，之后切到其他标签页只设 `hidden` 不销毁 DOM，模拟考与作答状态不丢。CSS 必须保留 `.quiz-embed[hidden] { display: none; }`（否则 flex 会覆盖 `hidden`）。
 - 路由与构建：`server.py` 显式支持 `/quiz.html`；`scripts/build_pages.py` 把 `web/quiz.html` 复制到 `docs/quiz.html`（GitHub Pages 子路径 `/jigu/quiz.html`，iframe 用相对路径 `quiz.html` 两端兼容）。
 - 进度说明：localStorage 按浏览器源隔离。妙搭旧链接的刷题进度不会自动出现在文衡里，可用刷题本首页的「导出进度备份 / 导入备份」迁移一次；之后文衡内的进度自动留在文衡所在域名下。
+
+## 18. 语义向量混合检索（向量化）
+- 模型：`bge-small-zh-v1.5` 量化 ONNX（`Xenova/bge-small-zh-v1.5`，23MB，512 维，CLS 池化 + L2 归一化，**短查询不加检索前缀**——实测去前缀短查询聚焦度更高）。模型与 `vocab.txt` 放在 `web/vendor/bge/`，onnxruntime-web 1.18.0 运行库在 `web/vendor/ort/`（单线程 `numThreads=1`，避开 GitHub Pages 无 COOP/COEP 的 SharedArrayBuffer 限制）。
+- 向量文件：`data/qa_vec.f32`（公开 2,459 块 × 512，float32 顺序与 `qa_corpus.json` 严格一致，入 git 并复制到 `docs/api/qa_vec.f32`）；`data/local_vec.f32`（本机私有 2,240 块，顺序与 `local_corpus.json` 一致，已加入 `.gitignore` 绝不提交）。若重建语料，须先删除 `~/.cache/jigu-rag/*.parts` 缓存目录再跑 `~/.cache/jigu-rag/venv/bin/python scripts/build_vectors.py`。
+- 推理环境：独立 venv 在 `~/.cache/jigu-rag/venv`（Python 3.13 arm64，含 numpy、onnxruntime；venv 缺失时用环境变量 `JIGU_VEC_PY` 指定装有这两包的 Python）。
+- 本机链路：`server.py` 的 `VecBridge` 拉起常驻子进程 `scripts/vec_query_worker.py`（管道传 JSON 行，8 秒超时，故障自动重试 1 次后降级关键词检索），worker 一次矩阵点积返回 Top 200 向量候选及 BM25 前 30 块的余弦值。
+- 公网链路：`web/js/vec-browser.js` 提供 JS 版 WordPiece 分词（与 `scripts/vec_tokenizer.py` 20 组用例逐 token ID 验证一致）和 onnxruntime-web 推理，模型与矩阵仅在进入「问学」页时懒加载；本机版不触发浏览器模型下载。同一 query 两端余弦值四位小数吻合。
+- 融合公式（两端一致）：BM25 候选取 `kw >= 0.18*top_bm` 前 200，向量候选取余弦 `>=0.50` 前 200，准入需 `kw>0` 或 `sim>=0.53`；`final = 0.6*kw_norm + 0.4*vec_norm`（`kw_norm=kw/top_bm`，`vec_norm=clamp((sim-0.50)/0.30, 0, 1)`）。接口返回 `retrieval`（`hybrid`/`keyword`），来源项带 `vec_sim`（前端显示「余弦 x.xxx」徽章）。

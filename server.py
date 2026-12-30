@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import threading
+import subprocess
 import time
 import urllib.parse
 from collections import Counter, defaultdict
@@ -37,6 +38,8 @@ DEFAULT_SETTINGS = {"spark_password": "", "spark_model": "spark-x2.6", "spark_en
 SPARK_MODELS = ["spark-x2.6", "spark-x2.6-4b"]
 TEXTBOOK_PARTS = {"a", "b", "xc", "guo", "sun", "du", "zhou", "tqb", "xinbian", "makesi", "weilek", "yuanli", "ye", "dong", "saussure", "zsk", "ws", "wx", "ls", "lx", "hl", "gsy"}
 MIME = {
+    ".wasm": "application/wasm",
+    ".onnx": "application/octet-stream",
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
     ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".ico": "image/x-icon",
@@ -277,11 +280,16 @@ class RAG:
             self.ready = True
             sys.stderr.write(f"[rag] indexed {self.N} chunks in {time.time() - t0:.2f}s\n")
 
-    def search(self, query, topk=6, subject="", source=""):
+    def _in_scope(self, ch, subject, source):
+        if source and ch.get("source") != source:
+            return False
+        if subject and (ch.get("meta") or {}).get("subject", "") != subject:
+            return False
+        return True
+
+    def search(self, query, topk=6, subject="", source="", mode="hybrid"):
         self.ensure()
         toks = self.tokenize(query)
-        if not toks:
-            return []
         weights = Counter(toks)
         avg = sum(self.lens) / max(1, self.N)
         scores = defaultdict(float)
@@ -291,27 +299,153 @@ class RAG:
                 continue
             idf = math.log(1 + self.N / (1 + len(postings)))
             for cid, tf in postings:
-                if subject or source:
-                    ch = self.chunks[cid]
-                    if source and ch.get("source") != source:
-                        continue
-                    if subject and (ch.get("meta") or {}).get("subject", "") != subject:
-                        continue
+                ch = self.chunks[cid]
+                if not self._in_scope(ch, subject, source):
+                    continue
                 dl = self.lens[cid]
                 scores[cid] += w * idf * (tf * 2.2) / (tf * 1.2 + 0.25 + 0.75 * dl / avg)
-        ranked = sorted(scores.items(), key=lambda x: -x[1])[:topk]
+        bm25_sorted = sorted(scores.items(), key=lambda x: -x[1])
+
+        vec_list, extra_sims = [], {}
+        if mode != "keyword" and VEC_BRIDGE.status()["available"]:
+            bm_head = [cid for cid, _ in bm25_sorted[:30]]
+            vec_list, extra_sims = VEC_BRIDGE.search(query, topk=200, subject=subject, source=source, want_ids=bm_head)
+        used_vec = bool(vec_list)
+        self.last_retrieval = "hybrid" if used_vec else "keyword"
+
+        if not used_vec:
+            ranked = bm25_sorted[:topk]
+            return [self._hit(cid, sc) for cid, sc in ranked]
+
+        # 分数校准加权融合：关键词主导精确词项，向量补充语义近义改写
+        top_bm = bm25_sorted[0][1] if bm25_sorted and bm25_sorted[0][1] > 0 else 1.0
+        bm_map = dict(bm25_sorted)
+        vec_map = {int(cid): float(sim) for cid, sim in vec_list}
+        bm_cand = [cid for cid, kw in bm25_sorted[:200] if kw >= 0.18 * top_bm]
+        cand = list(dict.fromkeys(bm_cand + [cid for cid in vec_map.keys()]))
+        scored = []
+        for cid in cand:
+            kw = scores.get(cid, 0.0)
+            sim = vec_map.get(cid)
+            if sim is None:
+                sim = float(extra_sims.get(str(cid), 0.0))
+            if kw <= 0 and sim < 0.53:
+                continue
+            kw_norm = min(1.0, kw / top_bm) if kw > 0 else 0.0
+            vec_norm = min(1.0, max(0.0, (sim - 0.50) / 0.30)) if sim >= 0.50 else 0.0
+            final = 0.6 * kw_norm + 0.4 * vec_norm
+            scored.append((final, kw_norm, sim, cid))
+        scored.sort(key=lambda x: (-x[0], -x[1], -x[2]))
         hits = []
-        for cid, sc in ranked:
-            ch = self.chunks[cid]
-            hits.append({
-                "id": cid, "source": ch["source"], "sub": ch.get("sub", ""), "title": ch["title"],
-                "loc": ch.get("loc", ""), "text": ch["text"], "meta": ch.get("meta") or {},
-                "score": round(sc, 3),
-            })
+        for final, kw_norm, sim, cid in scored[:topk]:
+            h = self._hit(cid, scores.get(cid, 0.0))
+            h["vec_sim"] = round(sim, 4)
+            h["score"] = round(final * 100, 1)
+            hits.append(h)
         return hits
+
+    def _hit(self, cid, sc):
+        ch = self.chunks[cid]
+        return {
+            "id": cid, "source": ch["source"], "sub": ch.get("sub", ""), "title": ch["title"],
+            "loc": ch.get("loc", ""), "text": ch["text"], "meta": ch.get("meta") or {},
+            "score": round(sc, 3),
+        }
+
+
+
+class VecBridge:
+    """通过常驻子进程（venv Python + onnxruntime）做 bge 语义向量检索，主进程零第三方依赖。"""
+
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+        self.buf = b""
+        self.cache = OrderedDict() if "OrderedDict" in globals() else {}
+
+    def _python_exe(self):
+        env_py = os.environ.get("JIGU_VEC_PY")
+        if env_py and os.path.isfile(env_py):
+            return env_py
+        cand = os.path.expanduser("~/.cache/jigu-rag/venv/bin/python")
+        if os.path.isfile(cand):
+            return cand
+        return None
+
+    def _kill(self):
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.kill()
+        except Exception:
+            pass
+        self.proc = None
+        self.buf = b""
+
+    def _start(self):
+        self._kill()
+        py = self._python_exe()
+        if not py:
+            raise RuntimeError("未找到向量推理 Python 环境")
+        script = os.path.join(ROOT, "scripts", "vec_query_worker.py")
+        proc = subprocess.Popen(
+            [py, script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, bufsize=0)
+        self.proc = proc
+        self.buf = b""
+        line = self._readline(timeout=40)
+        info = json.loads(line.decode("utf-8"))
+        if not info.get("ready"):
+            self._kill()
+            raise RuntimeError("向量 worker 未就绪")
+        sys.stderr.write(f"[vec] semantic worker ready ({info.get('n')} vectors)\n")
+
+    def _readline(self, timeout=8):
+        import select
+        fd = self.proc.stdout.fileno()
+        deadline = time.time() + timeout
+        while b"\n" not in self.buf:
+            left = deadline - time.time()
+            if left <= 0:
+                raise TimeoutError("向量检索超时")
+            r, _, _ = select.select([fd], [], [], left)
+            if not r:
+                raise TimeoutError("向量检索超时")
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise RuntimeError("向量 worker 退出")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line
+
+    def search(self, query, topk=200, subject="", source="", want_ids=None):
+        key = (query, subject, source, len(want_ids or []), bool(os.path.isfile(os.path.join(DATA, "local_corpus.json"))))
+        # 只对不含 want_ids 的重复查询做简单缓存意义不大，直接每次实时检索（约 20ms）
+        with self.lock:
+            for attempt in range(2):
+                try:
+                    if self.proc is None or self.proc.poll() is not None:
+                        self._start()
+                    payload = {"query": query, "topk": topk, "subject": subject or "", "source": source or ""}
+                    if want_ids:
+                        payload["want_ids"] = want_ids
+                    self.proc.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+                    resp = json.loads(self._readline(timeout=8).decode("utf-8"))
+                    if not resp.get("ok"):
+                        raise RuntimeError(resp.get("error") or "向量检索失败")
+                    return resp.get("hits") or [], resp.get("extra_sims") or {}
+                except Exception as e:
+                    self._kill()
+                    if attempt == 1:
+                        sys.stderr.write(f"[vec] 向量检索不可用，本次回退关键词检索：{e}\n")
+        return [], {}
+
+    def status(self):
+        return {"available": self._python_exe() is not None and os.path.isfile(os.path.join(DATA, "qa_vec.f32"))}
+
 
 
 RAG_INSTANCE = RAG()
+VEC_BRIDGE = VecBridge()
 
 
 def _snippet(text, query, width=74):
@@ -364,13 +498,16 @@ def local_answer(question, hits):
     return "\n".join(lines), hits
 
 
-def qa_answer(question, cfg, history=None, subject="", source=""):
+def qa_answer(question, cfg, history=None, subject="", source="", mode="hybrid"):
     t0 = time.time()
-    hits = RAG_INSTANCE.search(question, topk=8, subject=subject, source=source)
+    RAG_INSTANCE.last_retrieval = "keyword"
+    hits = RAG_INSTANCE.search(question, topk=8, subject=subject, source=source, mode=mode)
+    retrieval = getattr(RAG_INSTANCE, "last_retrieval", "keyword")
     sources = [{
         "id": h["id"], "source": h["source"], "sub": h.get("sub", ""), "title": h["title"],
         "loc": h.get("loc", ""), "snippet": _snippet(h["text"], question),
         "text": h["text"][:1800], "meta": h.get("meta") or {}, "score": h["score"],
+        **({"vec_sim": h["vec_sim"]} if "vec_sim" in h else {}),
     } for h in hits]
     if spark.spark_ok(cfg) and hits:
         ctx = [f"[资料{i}] {h['source']}｜{h['sub'] or h['title']}｜{h['title']}｜{h.get('loc', '')}\n{h['text'][:1100]}"
@@ -392,13 +529,13 @@ def qa_answer(question, cfg, history=None, subject="", source=""):
         messages.append({"role": "user", "content": "参考资料：\n" + "\n\n".join(ctx)[:8000] + "\n\n问题：" + question})
         try:
             ans = spark.spark_chat(cfg, messages)
-            return {"answer": ans, "sources": sources, "mode": "spark", "ms": int((time.time() - t0) * 1000)}
+            return {"answer": ans, "sources": sources, "mode": "spark", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
         except Exception as e:
             ans, _ = local_answer(question, hits)
             return {"answer": ans + f"\n\n（星火大模型调用失败：{e}；已回退为本地检索摘要。）",
-                    "sources": sources, "mode": "local-fallback", "ms": int((time.time() - t0) * 1000)}
+                    "sources": sources, "mode": "local-fallback", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
     ans, _ = local_answer(question, hits)
-    return {"answer": ans, "sources": sources, "mode": "local", "ms": int((time.time() - t0) * 1000)}
+    return {"answer": ans, "sources": sources, "mode": "local", "retrieval": retrieval, "ms": int((time.time() - t0) * 1000)}
 
 
 def meta_payload():
@@ -440,6 +577,7 @@ def meta_payload():
             "paper_chunks": by_src.get("研究论文", corpus.get("paper", 0)),
             "by_source": by_src, "subjects": subjects,
             "has_local_corpus": os.path.isfile(os.path.join(DATA, "local_corpus.json")),
+            "vector": {"model": "bge-small-zh-v1.5", "dim": 512, "available": VEC_BRIDGE.status()["available"]},
         },
         "courses": [{
             "id": c["id"], "name": c["name"], "short": c["short"], "desc": c.get("desc", ""),
@@ -621,7 +759,8 @@ class Handler(BaseHTTPRequestHandler):
             hist = body.get("history") if isinstance(body.get("history"), list) else []
             subj = str(body.get("subject") or "").strip()[:40]
             src = str(body.get("source") or "").strip()[:20]
-            return self._send(200, qa_answer(q, load_settings(), hist, subject=subj, source=src))
+            mode = str(body.get("mode") or "hybrid").strip()[:16]
+            return self._send(200, qa_answer(q, load_settings(), hist, subject=subj, source=src, mode=mode))
 
         if path == "/api/settings":
             body = self._json_body()

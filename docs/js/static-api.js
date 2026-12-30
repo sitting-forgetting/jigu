@@ -69,10 +69,9 @@
       })();
       return this.ready;
     },
-    async search(query, topk = 6, subject = "", source = "") {
+    async bm25Map(query, subject = "", source = "") {
       await this.ensure();
       const toks = this.tokenize(query);
-      if (!toks.length) return [];
       const weights = new Map();
       for (const t of toks) weights.set(t, (weights.get(t) || 0) + 1);
       const scores = new Map();
@@ -91,14 +90,27 @@
           scores.set(cid, (scores.get(cid) || 0) + sc);
         }
       });
-      const ranked = Array.from(scores.entries()).sort((a, b) => b[1] - a[1]).slice(0, topk);
-      return ranked.map(([cid, sc]) => {
-        const ch = this.chunks[cid];
-        return {
-          id: cid, source: ch.source, sub: ch.sub || "", title: ch.title,
-          loc: ch.loc || "", text: ch.text, meta: ch.meta || {}, score: Math.round(sc * 1000) / 1000,
-        };
-      });
+      return scores;
+    },
+    _row(cid, sc, vecSim) {
+      const ch = this.chunks[cid];
+      const r = {
+        id: cid, source: ch.source, sub: ch.sub || "", title: ch.title,
+        loc: ch.loc || "", text: ch.text, meta: ch.meta || {}, score: Math.round(sc * 10) / 10,
+      };
+      if (vecSim !== undefined && vecSim !== null && vecSim >= 0) r.vec_sim = Math.round(vecSim * 10000) / 10000;
+      return r;
+    },
+    async search(query, topk = 6, subject = "", source = "", mode = "hybrid") {
+      const scores = await this.bm25Map(query, subject, source);
+      let sims = null;
+      if (mode !== "keyword" && window.JiguVec && JiguVec.getState().state === "ready") {
+        try { sims = await JiguVec.similarity(query, subject, source, this.chunks); } catch (e) { sims = null; }
+      }
+      const inScope = (ch) => (!source || ch.source === source) && (!subject || ((ch.meta || {}).subject || "") === subject);
+      const fused = JiguVec.fuse(scores, sims, this.chunks, topk, inScope);
+      this.lastRetrieval = fused.usedVec ? "hybrid" : "keyword";
+      return fused.rows.map(r => this._row(r.cid, Math.round(r.final * 1000) / 10, fused.usedVec ? r.sim : undefined));
     },
   };
 
@@ -181,16 +193,20 @@
     return String(window.__JIGU_WORKER_URL__ || "").replace(/\/+$/, "");
   }
 
-  async function answer(question, history, subject, source) {
+  async function answer(question, history, subject, source, retrievalMode) {
     const t0 = performance.now();
-    const hits = await RAG.search(question, 6, subject || "", source || "");
+    RAG.lastRetrieval = "keyword";
+    const hits = await RAG.search(question, 6, subject || "", source || "", retrievalMode || "hybrid");
+    const retrieval = RAG.lastRetrieval || "keyword";
     const sources = hits.map(h => {
       const meta = Object.assign({}, h.meta || {});
       delete meta.paper_id; // 静态版不含论文 PDF
-      return {
+      const s = {
         id: h.id, source: h.source, sub: h.sub || "", title: h.title, loc: h.loc || "",
         snippet: snippet(h.text, question), text: String(h.text).slice(0, 1800), meta, score: h.score,
       };
+      if (h.vec_sim !== undefined) s.vec_sim = h.vec_sim;
+      return s;
     });
     let text = localAnswer(question, hits);
     let mode = "local";
@@ -214,7 +230,7 @@
         mode = "local-fallback";
       }
     }
-    return { answer: text, sources, mode, ms: Math.round(performance.now() - t0) };
+    return { answer: text, sources, mode, retrieval, ms: Math.round(performance.now() - t0) };
   }
 
   /* ---------------- 路由 ---------------- */
@@ -262,7 +278,7 @@
     }
     if (p === "/api/qa") {
       const q = String((o.body && o.body.question) || "").trim();
-      return answer(q, (o.body && o.body.history) || [], String((o.body && o.body.subject) || ""), String((o.body && o.body.source) || ""));
+      return answer(q, (o.body && o.body.history) || [], String((o.body && o.body.subject) || ""), String((o.body && o.body.source) || ""), String((o.body && o.body.mode) || "hybrid"));
     }
     throw new Error("静态演示版不支持该操作：" + path);
   };

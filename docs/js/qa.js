@@ -101,7 +101,8 @@
           <span class="sc-kind ${kindClass(s.source)}">${App.esc(s.source || "")}</span>
           ${s.sub ? `<span class="meta-chip">${App.esc(s.sub)}</span>` : ""}
           ${s.loc ? `<span class="meta-chip">${App.esc(s.loc)}</span>` : ""}
-          <span class="meta-chip">相关度 ${Number(s.score || 0).toFixed(2)}</span>
+          <span class="meta-chip">综合相关度 ${Number(s.score || 0).toFixed(1)}</span>
+          ${s.vec_sim !== undefined ? `<span class="meta-chip" title="bge 语义嵌入向量的余弦相似度，越接近 1 语义越相近">向量余弦 ${Number(s.vec_sim).toFixed(3)}</span>` : ""}
         </div>
         <div class="src-excerpt">${App.esc(s.text || s.snippet || "")}</div>`,
       footer: `${actions.join("")}<button class="btn ghost" data-act="close">关闭</button>`,
@@ -173,7 +174,14 @@
                 ${srcEntries.map(k => `<option value="${App.esc(k)}">${App.esc(k)}（${st.bySource[k]}）</option>`).join("")}
               </select>
             </div>
-            <span class="qf-hint" id="qa-scope-hint">筛选仅作用于下一次提问</span>
+            <div class="qf-item">
+              <label for="qa-mode">检索方式</label>
+              <select id="qa-mode">
+                <option value="hybrid">混合检索（全文 + 向量）</option>
+                <option value="keyword">仅关键词全文检索</option>
+              </select>
+            </div>
+            <span class="vec-pill" id="qa-vec-pill" title="基于 bge-small-zh 嵌入模型（512 维）与余弦相似度的语义检索">语义向量检测中…</span>
           </div>
           <div class="chat-stream" id="qa-stream"></div>
           <div class="composer">
@@ -198,6 +206,46 @@
       const hintEl = wrap.querySelector("#qa-mode-hint");
       const subjectSel = wrap.querySelector("#qa-subject");
       const sourceSel = wrap.querySelector("#qa-source");
+      const modeSel = wrap.querySelector("#qa-mode");
+      const vecPill = wrap.querySelector("#qa-vec-pill");
+
+      function updateVecPill() {
+        if (!vecPill.isConnected) return;
+        const st = window.JiguVec ? JiguVec.getState() : { state: "idle" };
+        const mInfo = ((App.state.meta || {}).stats || {}).vector || {};
+        vecPill.classList.remove("is-ready", "is-loading", "is-err");
+        if (!window.__JIGU_STATIC__) {
+          if (mInfo.available) {
+            vecPill.classList.add("is-ready");
+            vecPill.textContent = "● 语义向量已就绪 · 512 维";
+            vecPill.title = "本机版由 Python 后端实时计算 bge 嵌入向量（bge-small-zh-v1.5，512 维，余弦相似度）与 BM25 关键词混合检索";
+          } else {
+            vecPill.textContent = "关键词检索";
+          }
+          return;
+        }
+        if (st.state === "ready") {
+          vecPill.classList.add("is-ready");
+          vecPill.textContent = "● " + (st.message || "语义向量就绪 · 512 维");
+        } else if (st.state === "loading") {
+          vecPill.classList.add("is-loading");
+          vecPill.textContent = st.message || "语义模型加载中…";
+        } else if (st.state === "error") {
+          vecPill.classList.add("is-err");
+          vecPill.textContent = "向量模型加载失败 · 点击重试";
+          vecPill.title = (st.message || "") + "（当前仍可正常用关键词检索，点击此处重新加载语义模型）";
+        } else {
+          vecPill.textContent = "语义向量加载中…";
+          vecPill.classList.add("is-loading");
+        }
+      }
+      if (window.__JIGU_STATIC__ && window.JiguVec) {
+        JiguVec.onState(updateVecPill);
+        vecPill.onclick = () => { if (JiguVec.getState().state === "error") JiguVec.ensure().then(updateVecPill); };
+        // 仅公网静态版在浏览器内加载向量模型（本机版由 Python 后端算向量，浏览器无需下载）
+        setTimeout(() => { JiguVec.ensure(); }, 400);
+      }
+      updateVecPill();
 
       App.onSettingsChanged = () => { hintEl.textContent = modeHint(); };
       hintEl.textContent = modeHint();
@@ -277,6 +325,7 @@
               <div class="answer-text">${formatAnswer(data.answer)}</div>
               <div class="answer-meta">
                 <span class="mode-tag ${modeCls}"><i></i>${modeLabel}</span>
+                ${data.retrieval === "hybrid" ? `<span class="ret-tag" title="BM25 全文检索与 bge 向量余弦相似度按 0.6 : 0.4 校准加权融合">全文 + 向量混合</span>` : `<span class="ret-tag is-kw">关键词全文检索</span>`}
                 <span>命中 ${sources.length} 条依据</span>
                 <span>${App.fmt(data.ms || 0)} ms</span>
                 ${scopeLabel ? `<span title="本次检索范围">范围：${App.esc(scopeLabel)}</span>` : ""}
@@ -292,7 +341,8 @@
                     <div class="sc-top">
                       <span class="sc-kind ${kindClass(s.source)}">${App.esc(s.source || "")}</span>
                       <span class="sc-sub">${App.esc(s.sub || "")}</span>
-                      <span class="sc-score" title="BM25 相关度">${Number(s.score || 0).toFixed(1)}</span>
+                      ${s.vec_sim !== undefined ? `<span class="sc-cos" title="语义向量余弦相似度（bge 512 维嵌入计算）">余弦 ${Number(s.vec_sim).toFixed(3)}</span>` : ""}
+                      <span class="sc-score" title="综合相关度">${Number(s.score || 0).toFixed(1)}</span>
                     </div>
                     <div class="sc-title">${App.esc(s.title || "")}</div>
                     <div class="sc-loc">${App.esc(s.loc || "")}</div>
@@ -329,7 +379,7 @@
         const src = sourceSel.value || "";
         const scopeLabel = (subj || "全部课程") + " · " + (src || "全部类型");
         try {
-          const data = await App.api("/api/qa", { method: "POST", body: { question: q, history: history.slice(-6), subject: subj, source: src } });
+          const data = await App.api("/api/qa", { method: "POST", body: { question: q, history: history.slice(-6), subject: subj, source: src, mode: modeSel.value } });
           fillAnswer(pending, data, scopeLabel);
           history.push({ role: "user", content: q });
           history.push({ role: "assistant", content: String(data.answer || "").slice(0, 1500) });

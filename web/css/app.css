@@ -1123,3 +1123,16 @@ body.in-quiz-route .to-top { display: none !important; }
 @media (max-width: 600px) {
   .quiz-embed-bar { display: none; }
 }
+
+/* 混合检索：语义向量状态胶囊与余弦相似度徽章 */
+.vec-pill { display: inline-flex; align-items: center; font-size: 11px; color: var(--faint); background: rgba(0,0,0,.04); border-radius: 999px; padding: 3px 10px; white-space: nowrap; margin-left: auto; }
+.vec-pill.is-ready { background: var(--jade-soft); color: var(--jade); }
+.vec-pill.is-loading { background: var(--gold-soft); color: #866728; }
+.vec-pill.is-err { background: var(--red-soft); color: var(--red); cursor: pointer; }
+.sc-cos { font-family: var(--mono); font-size: 10px; color: var(--jade); background: var(--jade-soft); border-radius: 4px; padding: 1px 5px; margin-left: auto; }
+.sc-cos + .sc-score { margin-left: 4px; }
+.ret-tag { color: var(--jade); }
+.ret-tag.is-kw { color: var(--faint); }
+@media (max-width: 600px) {
+  .vec-pill { margin-left: 0; }
+}

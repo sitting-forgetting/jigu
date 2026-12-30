@@ -1,0 +1,8 @@
+{
+  "model": "bge-small-zh-v1.5",
+  "dim": 512,
+  "metric": "cosine",
+  "pooling": "cls",
+  "public_file": "qa_vec.f32",
+  "public_chunks": 2459
+}
