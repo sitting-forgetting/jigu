@@ -289,7 +289,6 @@ p { margin: 0; }
 .sc-kind { font-size: 10px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; letter-spacing: .03em; }
 .sc-kind.k-textbook { background: var(--red-soft); color: var(--red); }
 .sc-kind.k-paper { background: var(--jade-soft); color: var(--jade); }
-.sc-kind.k-leishu { background: var(--gold-soft); color: #866728; }
 .sc-sub { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .sc-score { font-family: var(--mono); font-size: 10px; color: var(--faint); }
 .sc-title { font-family: var(--serif); font-size: 13px; line-height: 1.5; color: var(--ink); font-weight: 600; }

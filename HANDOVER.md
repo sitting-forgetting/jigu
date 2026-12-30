@@ -10,7 +10,7 @@
 「文衡」是一个面向汉语言文学专业课程的**本地研习平台**，做两件事：
 
 1. **教材对照**：把 7 门课程的 31 种教材的完整目录、主题位置、章节骨架横向对齐，回答“同一个知识点，各家教材设专章、并入别章还是换了讲法”。
-2. **问学（知识问答）**：基于本地知识库的 RAG 问答。知识库 = 教材对照目录/主题/异同实录（658 条切片）+ 24 篇数字文献学/目录学/校勘学研究论文全文（700 条切片）+ 《初学记》《太平广记》《白氏六帖》三类类书原典（7,165 条切片），合计 **8,523 条切片**。未配置大模型时走本地检索摘要；配置讯飞星火 API Password 后走生成式 RAG，失败自动回退。
+2. **问学（知识问答）**：基于本地知识库的 RAG 问答。知识库 = 教材对照目录/主题/异同实录（658 条切片）+ 24 篇数字文献学/目录学/校勘学研究论文全文（700 条切片），合计 **1,358 条切片**（类书原典已于 2026-12-31 按要求移除）。未配置大模型时走本地检索摘要；配置讯飞星火 API Password 后走生成式 RAG，失败自动回退。
 
 项目经历过一次“推倒重做”：旧版平台（含更多模块）已按要求清空，现版本从零搭建，只保留「教材对照 + 知识问答」。工作区没有 git 仓库，所有改动直接落在磁盘上。
 
@@ -23,8 +23,7 @@
 | 主题单元 | 115 个（11 + 16 + 9 + 37 + 14 + 10 + 18） |
 | 异同实录 | 5 组（仅古典文献学有） |
 | 研究论文 | 24 篇（PDF 存 `kb/papers/`） |
-| 类书原典 | 3 种（《初学记》《太平广记》《白氏六帖》） |
-| 问答切片 | 8,523（教材对照 658 + 论文 700 + 类书 7,165） |
+| 问答切片 | 1,358（教材对照 658 + 论文 700） |
 | 用户补录 | `data/notes.json` 为空（`[]`） |
 | 星火密钥 | 未配置（无 `data/settings.json`） |
 | 本地服务 | 单进程监听 `127.0.0.1:8765`，`/api/health` 返回 200 |
@@ -41,7 +40,7 @@ lsof -ti tcp:8765 | xargs kill 2>/dev/null; python3 server.py
 # 重建课程数据（改完 scripts/course_*.py 后必须执行）
 python3 scripts/build_courses.py
 
-# 重建问答语料（改完任何课程数据或论文/类书数据后必须执行）
+# 重建问答语料（改完任何课程数据或论文数据后必须执行）
 python3 scripts/build_qa_corpus.py
 
 # 端到端自测（要求服务已启动）
@@ -68,8 +67,7 @@ data/
   course_gudaihanyu.json     古代汉语课程数据（14 单元 × 1 种对照教材）
   course_yuyan.json          语言学概论课程数据（10 单元 × 2 种对照教材；2026-12-17 新建）
   papers.json                24 篇论文题录与全文（约 0.99 MB）
-  chuxueji.json / taiping.json / baishi.json   类书原典（合计约 13.3 MB）
-  qa_corpus.json             生成的问答语料（约 14.3 MB，勿手改）
+  qa_corpus.json             生成的问答语料（约 1.5 MB，勿手改）
   notes.json                 用户补录（运行时生成，记录带 course 字段）
   settings.json              星火密钥等（运行时生成，当前不存在；不入前端）
 
@@ -92,7 +90,7 @@ scripts/
   course_gudaihanyu.py  167 行 古代汉语数据
   course_yuyan.py      457 行 语言学概论数据（三种扫描本逐页核对）
   build_courses.py    61 行  汇总生成 5 个 course_*.json 与 courses.json（古典文献学直接读 textbook.json）
-  build_qa_corpus.py 307 行  把 6 门课程 + 论文 + 类书切成检索语料
+  build_qa_corpus.py       把 7 门课程 + 论文切成检索语料
   e2e.py             449 行  无头 Chromium + 自研最小 WS/CDP 客户端的端到端自测
 ```
 
@@ -125,9 +123,9 @@ scripts/
 
 ### 5.2 问答（RAG）
 
-- 语料 `data/qa_corpus.json` 的每条切片含 `source`（教材对照/论文/类书）、`sub`、`title`、`loc`、`text`、`meta`。教材切片的 `meta = {kind:"textbook", course, book, tab, unit}`，`tab` 取值 `toc/units/debates/editions`，用于前端从来源弹窗跳转到对照页的对应位置（`App.openTextbook({course, tab, unit, book})` → `#/compare` + `applyDeep`）。
+- 语料 `data/qa_corpus.json` 的每条切片含 `source`（教材对照/研究论文）、`sub`、`title`、`loc`、`text`、`meta`。教材切片的 `meta = {kind:"textbook", course, book, tab, unit}`，`tab` 取值 `toc/units/debates/editions`，用于前端从来源弹窗跳转到对照页的对应位置（`App.openTextbook({course, tab, unit, book})` → `#/compare` + `applyDeep`）。
 - `server.py` 的 `RAG` 类对切片做 BM25 式打分检索；`/api/qa` 未配置星火时返回本地检索摘要，配置后把检索材料拼进 prompt 调 `spark.py`，失败回退本地摘要。
-- **改完课程/论文/类书数据后务必重跑 `python3 scripts/build_qa_corpus.py`**，否则问答与统计仍是旧语料。
+- **改完课程/论文数据后务必重跑 `python3 scripts/build_qa_corpus.py`**，否则问答与统计仍是旧语料。
 
 ### 5.3 前端
 

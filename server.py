@@ -3,7 +3,7 @@
 """文衡 · 多课程教材对照与问学 —— 本地服务（Python 标准库，无第三方依赖）。
 
 模块：
-  · 问学：本地 RAG 检索（七门课程教材对照知识 + 24 篇研究论文 + 三类类书原典），可接入讯飞星火生成
+  · 问学：本地 RAG 检索（七门课程教材对照知识 + 24 篇研究论文），可接入讯飞星火生成
   · 对照：古典文献学、文学理论、中国古代文学、中国现当代文学、古代汉语、语言学概论、中国文学批评史七门课程的教材目录与主题对照
 
 启动：python3 server.py   （默认 http://127.0.0.1:8765）
@@ -396,16 +396,15 @@ def meta_payload():
             corpus = jload("qa_corpus.json")["counts"]
             _cache["corpus_counts"] = corpus
         except Exception:
-            corpus = {"total": 0, "textbook": 0, "paper": 0, "leishu": 0, "papers": get_data("papers") and len(get_data("papers"))}
+            corpus = {"total": 0, "textbook": 0, "paper": 0, "papers": get_data("papers") and len(get_data("papers"))}
     return {
         "app": {"name": APP_NAME, "subtitle": APP_SUBTITLE},
         "stats": {
             "courses": len(courses), "textbooks": total_books, "full_toc_books": total_books,
             "compared_books": total_compared, "units": total_units,
             "debates": total_debates, "papers": len(get_data("papers")),
-            "leishu_titles": 3, "chunks": corpus.get("total", 0),
+            "chunks": corpus.get("total", 0),
             "textbook_chunks": corpus.get("textbook", 0), "paper_chunks": corpus.get("paper", 0),
-            "leishu_chunks": corpus.get("leishu", 0),
         },
         "courses": [{
             "id": c["id"], "name": c["name"], "short": c["short"], "desc": c.get("desc", ""),

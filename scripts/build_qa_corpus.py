@@ -2,10 +2,9 @@
 # -*- coding: utf-8 -*-
 """构建知识问答语料库 data/qa_corpus.json。
 
-来源三类：
-1. 教材对照知识：五门课程各教材全书概览与章节目录、主题单元对照、异同实录、教材谱系；
-2. 研究论文：24 篇数字文献学 / 目录学 / 校勘学论文全文分段；
-3. 类书原典：《初学记》《太平广记》《白氏六帖》条目。
+来源两类：
+1. 教材对照知识：七门课程各教材全书概览与章节目录、主题单元对照、异同实录、教材谱系；
+2. 研究论文：24 篇数字文献学 / 目录学 / 校勘学论文全文分段。
 
 用法：python3 scripts/build_qa_corpus.py
 """
@@ -236,42 +235,6 @@ def _paper_chunk(idx, p, title, seg, text):
     }
 
 
-def build_leishu_chunks():
-    chunks = []
-    cx = load("chuxueji.json")
-    for s in cx["sections"]:
-        for part in s["parts"]:
-            chunks.append({
-                "source": "类书原典", "sub": "初学记",
-                "title": f"{s['juan']} {s['dept']} · {s['cat']} · {part['type']}",
-                "loc": s["cat"], "text": part["text"],
-                "meta": {"kind": "leishu", "book": "chuxueji"},
-            })
-    tp = load("taiping.json")
-    for v in tp["volumes"]:
-        for e in v["entries"]:
-            text = e[1][:900] + ("\n【白话】" + e[2][:700] if len(e) > 2 and e[2] else "")
-            chunks.append({
-                "source": "类书原典", "sub": "太平广记",
-                "title": f"{v['id']} {v['name']} · {e[0]}",
-                "loc": v["name"], "text": text,
-                "meta": {"kind": "leishu", "book": "taiping"},
-            })
-    bs = load("baishi.json")
-    for j in bs["juan"]:
-        for c in j["cats"]:
-            lines = []
-            for t, note, typ in c["entries"][:60]:
-                lines.append(f"{t}：{note}" + (f"（{typ}）" if typ else ""))
-            chunks.append({
-                "source": "类书原典", "sub": "白氏六帖",
-                "title": f"卷{j['juan']} · {c['cat']}",
-                "loc": c["cat"], "text": "\n".join(lines)[:1600],
-                "meta": {"kind": "leishu", "book": "baishi"},
-            })
-    return chunks
-
-
 def main():
     t0 = time.time()
     reg = load("courses.json")
@@ -283,14 +246,12 @@ def main():
     n_tb = len(chunks)
     chunks.extend(build_paper_chunks(papers))
     n_paper = len(chunks) - n_tb
-    chunks.extend(build_leishu_chunks())
-    n_leishu = len(chunks) - n_tb - n_paper
     for i, ch in enumerate(chunks):
         ch["id"] = i
     out = {
         "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "counts": {
-            "total": len(chunks), "textbook": n_tb, "paper": n_paper, "leishu": n_leishu,
+            "total": len(chunks), "textbook": n_tb, "paper": n_paper,
             "papers": len(papers),
         },
         "chunks": chunks,

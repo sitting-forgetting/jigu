@@ -17,8 +17,8 @@
   function metaStats() {
     const m = (App.state.meta && App.state.meta.stats) || {};
     return {
-      courses: m.courses || 6, books: m.full_toc_books || m.textbooks || 24, papers: m.papers || 24, leishu: m.leishu_titles || 3,
-      chunks: m.chunks || 0, tbChunks: m.textbook_chunks || 0, pChunks: m.paper_chunks || 0, lChunks: m.leishu_chunks || 0,
+      courses: m.courses || 7, books: m.full_toc_books || m.textbooks || 31, papers: m.papers || 24,
+      chunks: m.chunks || 0, tbChunks: m.textbook_chunks || 0, pChunks: m.paper_chunks || 0,
     };
   }
 
@@ -37,7 +37,7 @@
   function kindClass(source) {
     if (source === "教材对照") return "k-textbook";
     if (source === "研究论文") return "k-paper";
-    return "k-leishu";
+    return "";
   }
 
   function kindLabel(s) {
@@ -105,13 +105,13 @@
         <header class="view-head">
           <div class="kicker"><span>问 学</span><i></i>检索增强问答</div>
           <h1>向 ${st.courses} 门课程的教材与 ${st.papers} 篇论文提问</h1>
-          <p class="lede"><b>文衡</b>面向汉语言文学专业同学与文学、语言爱好者，把古典文献学、文学理论、中国古代文学、中国现当代文学、古代汉语、语言学概论、中国文学批评史七门课程 ${st.books} 种教材的目录按知识主题横向对齐，配自选 2–3 本对比、选书排行与带出处的问学，供选教材、期末复习、考研备考和论文选题参考。回答只依据本地知识库：${st.books} 种教材的完整目录与主题对照，${st.papers} 篇数字文献学与目录校勘研究论文，以及《初学记》《太平广记》《白氏六帖》原典条目；每条回答都附可核查的出处。</p>
+          <p class="lede"><b>文衡</b>面向汉语言文学专业同学与文学、语言爱好者，把古典文献学、文学理论、中国古代文学、中国现当代文学、古代汉语、语言学概论、中国文学批评史七门课程 ${st.books} 种教材的目录按知识主题横向对齐，配自选 2–3 本对比、选书排行与带出处的问学，供选教材、期末复习、考研备考和论文选题参考。回答只依据本地知识库：${st.books} 种教材的完整目录与主题对照，${st.papers} 篇数字文献学与目录校勘研究论文；每条回答都附可核查的出处。</p>
           <p class="lede lede-note">目前课程与教材还不算全面，正在持续更新：现代汉语、比较文学概论等课程，以及古代汉语等已有课程的更多教材版本会陆续补充；已有目录、页码与对照也会继续校订。内容仅供学习研读参考，发现错漏欢迎反馈。</p>
           <div class="stat-strip">
             <div class="stat"><b>${st.courses}</b><span>门课程</span></div>
             <div class="stat"><b>${st.books}</b><span>教材全目录</span></div>
             <div class="stat"><b>${st.papers}</b><span>研究论文</span></div>
-            <div class="stat" title="教材 ${st.tbChunks} · 论文 ${st.pChunks} · 原典 ${st.lChunks}"><b>${App.fmt(st.chunks)}</b><span>知识切片</span></div>
+            <div class="stat" title="教材对照 ${st.tbChunks} · 研究论文 ${st.pChunks}"><b>${App.fmt(st.chunks)}</b><span>知识切片</span></div>
           </div>
         </header>
 
