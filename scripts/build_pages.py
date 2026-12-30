@@ -77,8 +77,8 @@ def main():
         lambda m: boot + '\n  <script src="./js/static-api.js"></script>\n  <script src="' + m.group(1) + (m.group(2) or "") + '"></script>',
         html, count=1,
     )
-    old_copy = "七门课程教材目录、主题对照与研究论文全文，仅供本机研习使用。对外发布前请移除整本扫描件 PDF。"
-    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照、选书排行、专业课复习问答与《文选》精读笔记完整可用；课程讲义原文、教材全文与课堂录音纪要仅本机研习版收录。"
+    old_copy = "本机研习版含课程讲义、教材正文与课堂录音纪要，仅供本人复习使用。"
+    new_copy = "文衡 · 多课程教材对照与问学（GitHub Pages 静态版）。教材对照、选书排行、「刷题」七科题库、专业课复习问答与《文选》精读笔记完整可用；课程讲义原文、教材全文与课堂录音纪要仅本机研习版收录。"
     html = html.replace(old_copy, new_copy)
     # 资源加内容哈希查询串，避免浏览器/Pages 缓存旧 JS、旧 CSS
     import hashlib
@@ -93,6 +93,7 @@ def main():
         html = _re.sub(r'(\./js/' + _re.escape(js_name) + r')(\?v=[^"]*)?',
                        lambda m, j=js_name: m.group(1) + "?v=" + _h(os.path.join(OUT, "js", j)), html)
     open(os.path.join(OUT, "index.html"), "w", encoding="utf-8").write(html)
+    shutil.copyfile(os.path.join(WEB, "quiz.html"), os.path.join(OUT, "quiz.html"))
 
     # 2. API 静态数据
     static_settings = ({"has_spark": True, "spark_model": spark_model, "models": [spark_model]}

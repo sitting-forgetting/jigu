@@ -1108,3 +1108,18 @@ mark.hl { background: linear-gradient(180deg, transparent 44%, rgba(210, 158, 58
 /* 问学聊天态防横向撑宽：composer 渐变伪元素不再越出视口，且不影响 sticky */
 html, body { overflow-x: clip; }
 .chat-shell.has-chat .composer::before { left: -12px; right: -12px; }
+
+/* 期末刷题本内嵌标签页：常驻 iframe，切换菜单不丢失作答状态 */
+.quiz-embed { margin-left: 236px; height: 100vh; display: flex; flex-direction: column; background: #f6f3ec; min-width: 0; }
+.quiz-embed[hidden] { display: none; }
+.quiz-embed-bar { height: 40px; flex: 0 0 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 12.5px; color: #6b6253; border-bottom: 1px solid rgba(0,0,0,.07); background: #fbf9f4; }
+.quiz-embed-open { color: #a54534; text-decoration: none; }
+.quiz-embed-open:hover { text-decoration: underline; }
+.quiz-frame { flex: 1 1 auto; width: 100%; border: 0; display: block; min-height: 0; }
+body.in-quiz-route .to-top { display: none !important; }
+@media (max-width: 900px) {
+  .quiz-embed { margin-left: 0; height: calc(100vh - 52px); height: calc(100dvh - 52px); }
+}
+@media (max-width: 600px) {
+  .quiz-embed-bar { display: none; }
+}

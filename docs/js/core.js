@@ -214,13 +214,31 @@
   /* ---------------- 路由 ---------------- */
   App.route = function () {
     const raw = (location.hash || "#/ask").replace(/^#\/?/, "").split("?")[0];
-    const name = raw === "compare" || raw === "textbook" ? "compare" : "ask";
+    const name = raw === "compare" || raw === "textbook" ? "compare" : (raw === "quiz" ? "quiz" : "ask");
     document.querySelectorAll(".rail-link").forEach(a => {
       a.classList.toggle("active", a.dataset.nav === name);
     });
     const view = App.views[name] || App.views.ask;
     const main = document.getElementById("main");
     if (!main) return;
+    const quizPanel = document.getElementById("quiz-embed");
+    if (name === "quiz" && quizPanel) {
+      const frame = document.getElementById("quiz-frame");
+      if (frame && !frame.getAttribute("src")) {
+        const src = frame.getAttribute("data-src") || "quiz.html";
+        frame.setAttribute("src", src);
+      }
+      main.style.display = "none";
+      quizPanel.hidden = false;
+      document.body.classList.add("in-quiz-route");
+      window.scrollTo(0, 0);
+      document.title = "刷题 · 文衡";
+      if (App.updateToTop) App.updateToTop();
+      return;
+    }
+    if (quizPanel) quizPanel.hidden = true;
+    document.body.classList.remove("in-quiz-route");
+    main.style.display = "";
     main.innerHTML = "";
     const host = document.createElement("div");
     host.className = "route-host";

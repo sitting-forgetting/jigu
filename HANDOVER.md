@@ -375,3 +375,9 @@ scripts/
 - 回归：先起 `PORT=8765 python3 server.py`，再 `python3 scripts/e2e.py`（期望 `DONE: all e2e checks passed`）。
 - 提交前确认不含 `data/local_corpus.json`、`data/settings.json`、`data/notes.json`、`kb/`。本机 token 在 osxkeychain（无 `workflow` scope）。
 - GitHub Pages：`8c8b93d` 的 run `52789945340` 自 `2026-12-30T16:18:09Z` 起一直 `PENDING/Waiting`（未分到 runner）。避免手动频繁 `POST /pages/builds`；push 新 commit 会自动触发新 run 替换旧 run。
+
+## 17. 整合「期末刷题本」（侧边栏「刷题」标签页）
+- 源文件：`web/quiz.html` 直接复制自 `/Users/zhangzhaoxing/Doubao/chats/2026-12-28/new-chat/期末刷题本.html`（7 科 1,208 题自包含单文件，刷题本更新后重新 `cp` 覆盖此文件并跑 `build_pages.py` 即可）。公网 `quiz.html` 与本机 `data/` 问学语料的公开/私有分层互不影响（刷题本原已在妙搭公开发布）。
+- 嵌入方式：`web/index.html` 新增 `data-nav="quiz"` 导航项与 `<main>` 之外的常驻 `<section id="quiz-embed">`（内含 `<iframe data-src="quiz.html">`）；`web/js/core.js` 的 `App.route` 对 `name === "quiz"` 单独分支：首次进入才给 iframe 设 `src`，之后切到其他标签页只设 `hidden` 不销毁 DOM，模拟考与作答状态不丢。CSS 必须保留 `.quiz-embed[hidden] { display: none; }`（否则 flex 会覆盖 `hidden`）。
+- 路由与构建：`server.py` 显式支持 `/quiz.html`；`scripts/build_pages.py` 把 `web/quiz.html` 复制到 `docs/quiz.html`（GitHub Pages 子路径 `/jigu/quiz.html`，iframe 用相对路径 `quiz.html` 两端兼容）。
+- 进度说明：localStorage 按浏览器源隔离。妙搭旧链接的刷题进度不会自动出现在文衡里，可用刷题本首页的「导出进度备份 / 导入备份」迁移一次；之后文衡内的进度自动留在文衡所在域名下。

@@ -594,6 +594,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "论文不存在"})
         if path == "/" or path == "/index.html":
             return self._send_file(os.path.join(WEB, "index.html"), MIME[".html"])
+        if path == "/quiz.html":
+            return self._send_file(os.path.join(WEB, "quiz.html"), MIME[".html"])
         if path.startswith("/static/"):
             rel = path[len("/static/"):]
             full = os.path.normpath(os.path.join(WEB, rel))
